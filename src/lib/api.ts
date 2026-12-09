@@ -136,24 +136,38 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
+  headers.set('X-Requested-With', 'XMLHttpRequest');
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
   const method = (options.method || 'GET').toUpperCase();
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+
   let res: Response;
   try {
     res = await fetch(resolveApiUrl(path), {
       ...options,
       method,
       headers,
+      credentials: 'include',
+      signal: options.signal ?? controller.signal,
     });
-  } catch {
+  } catch (err) {
+    window.clearTimeout(timeoutId);
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError(
+        'Request timed out while waiting for the server. Please try again.',
+        408
+      );
+    }
     throw new ApiError(
       'Unable to reach the NEXORA CHAT server. Check your connection and try again.',
       0
     );
   }
+  window.clearTimeout(timeoutId);
 
   const rawText = await res.text().catch(() => '');
   let data: ({ error?: string } & Partial<T>) | null = null;
@@ -230,6 +244,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  logout(): Promise<{ ok: boolean }> {
+    return request('/api/auth/logout', { method: 'POST' });
   },
 
   getWorkspace(): Promise<WorkspaceSnapshot> {
@@ -444,7 +462,12 @@ export const api = {
   sendMessage(
     targetType: 'channel' | 'dm',
     targetId: string,
-    payload: { content: string; imageUrl?: string | null; replyToId?: string | null }
+    payload: {
+      content: string;
+      imageUrl?: string | null;
+      replyToId?: string | null;
+      clientNonce?: string;
+    }
   ): Promise<{ message: MessageRecord }> {
     return request(`/api/messages/${targetType}/${targetId}`, {
       method: 'POST',

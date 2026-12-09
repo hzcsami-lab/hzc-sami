@@ -83,10 +83,123 @@ const DB_FILE = path.join(DATA_DIR, 'nexora-store.json');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
+const SESSION_COOKIE_NAME = 'nexora_session';
+const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
+const SESSION_SECRET_FILE = path.join(DATA_DIR, 'session-secret.key');
+
+function loadOrCreateSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return envSecret;
+  }
+  try {
+    if (fs.existsSync(SESSION_SECRET_FILE)) {
+      const saved = fs.readFileSync(SESSION_SECRET_FILE, 'utf8').trim();
+      if (saved.length >= 32) return saved;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_SECRET_FILE, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SECRET = loadOrCreateSessionSecret();
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  if (!cookieHeader) return cookies;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const rawVal = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      cookies[key] = decodeURIComponent(rawVal);
+    } catch {
+      cookies[key] = rawVal;
+    }
+  }
+  return cookies;
+}
+
+function isSecureRequest(req: http.IncomingMessage): boolean {
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  if (typeof forwardedProto === 'string' && forwardedProto.split(',')[0].trim() === 'https') {
+    return true;
+  }
+  if (process.env.APP_URL?.trim().startsWith('https://')) {
+    return true;
+  }
+  return Boolean((req.socket as { encrypted?: boolean })?.encrypted);
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const secure = isSecureRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${SESSION_MAX_AGE_SECONDS}`,
+    'HttpOnly',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) {
+    attrs.push('Secure', 'Partitioned');
+  }
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const secure = isSecureRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'Max-Age=0',
+    'HttpOnly',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) {
+    attrs.push('Secure', 'Partitioned');
+  }
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function isAllowedCorsOrigin(origin: string | undefined, hostHeader: string | undefined): boolean {
+  if (!origin) return false;
+  let normalizedOrigin: string;
+  try {
+    normalizedOrigin = new URL(origin).origin;
+  } catch {
+    return false;
+  }
+  if (hostHeader) {
+    if (normalizedOrigin === `https://${hostHeader}` || normalizedOrigin === `http://${hostHeader}`) {
+      return true;
+    }
+  }
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl) {
+    try {
+      if (normalizedOrigin === new URL(appUrl).origin) return true;
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
+  const extra = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const item of extra) {
+    try {
+      if (normalizedOrigin === new URL(item).origin) return true;
+    } catch {
+      if (normalizedOrigin === item) return true;
+    }
+  }
+  return false;
+}
 
 function getEnvOwnerPasscode(): string | null {
   const val = process.env.PLATFORM_OWNER_PASSCODE;
@@ -526,11 +639,27 @@ function computeUnreadCounts(userId: string): Record<string, number> {
 
 function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   const header = req.headers.authorization;
-  const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : null;
+  const bearerToken = header?.startsWith('Bearer ') ? header.slice(7).trim() : null;
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies[SESSION_COOKIE_NAME] || null;
+  const token = bearerToken || cookieToken;
   if (!token) {
     res.status(401).json({ error: 'Authentication required' });
     return;
   }
+
+  // CSRF defense for cookie-authenticated state-changing requests
+  const method = req.method.toUpperCase();
+  if (!bearerToken && cookieToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    const requestedWith = req.headers['x-requested-with'];
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    const hostHeader = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+    if (requestedWith !== 'XMLHttpRequest' && !isAllowedCorsOrigin(originHeader, hostHeader)) {
+      res.status(403).json({ error: 'Cross-site request rejected.' });
+      return;
+    }
+  }
+
   const userId = verifyToken(token);
   if (!userId) {
     res.status(401).json({ error: 'Invalid or expired session' });
@@ -712,6 +841,29 @@ async function startServer(): Promise<void> {
     }
   );
 
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) {
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+      const host = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+      if (origin && isAllowedCorsOrigin(origin, host)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Content-Type, Authorization, X-Requested-With'
+        );
+        res.setHeader('Access-Control-Max-Age', '86400');
+      }
+      if (req.method.toUpperCase() === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
   app.use(express.json({ limit: '8mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -808,6 +960,7 @@ async function startServer(): Promise<void> {
     scheduleSave();
 
     const token = signToken(newUser.id);
+    setSessionCookie(req, res, token);
     res.status(201).json({ token, user: toPublicUser(newUser) });
   });
 
@@ -831,6 +984,7 @@ async function startServer(): Promise<void> {
     }
 
     const token = signToken(user.id);
+    setSessionCookie(req, res, token);
     res.json({ token, user: toPublicUser(user) });
   });
 
@@ -923,7 +1077,14 @@ async function startServer(): Promise<void> {
     }
 
     const token = signToken(user.id);
+    setSessionCookie(req, res, token);
     res.json({ token, user: toPublicUser(user) });
+  });
+
+  // Auth: Logout (clears persistent HttpOnly session cookie)
+  app.post('/api/auth/logout', (req, res) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
   });
 
   // Upload image with permission enforcement for Premium avatars & banners
@@ -2130,6 +2291,7 @@ async function startServer(): Promise<void> {
       content?: string;
       imageUrl?: string | null;
       replyToId?: string | null;
+      clientNonce?: string;
     };
     const content = (body.content || '').trim().slice(0, 2000);
     const imageUrl =
@@ -2137,6 +2299,10 @@ async function startServer(): Promise<void> {
       /^\/uploads\/[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|gif)$/.test(body.imageUrl)
         ? body.imageUrl
         : null;
+    const clientNonce =
+      typeof body.clientNonce === 'string' && /^[a-zA-Z0-9_-]{4,64}$/.test(body.clientNonce)
+        ? body.clientNonce
+        : undefined;
 
     if (!content && !imageUrl) {
       res.status(400).json({ error: 'Message cannot be empty.' });
@@ -2163,6 +2329,7 @@ async function startServer(): Promise<void> {
     const now = new Date().toISOString();
     const message: MessageRecord = {
       id: generateId('msg'),
+      ...(clientNonce ? { clientNonce } : {}),
       targetType,
       targetId,
       authorId: user.id,
@@ -2555,7 +2722,8 @@ async function startServer(): Promise<void> {
     if (reqUrl.pathname !== '/ws') {
       return;
     }
-    const token = reqUrl.searchParams.get('token') || '';
+    const cookies = parseCookies(request.headers.cookie);
+    const token = reqUrl.searchParams.get('token') || cookies[SESSION_COOKIE_NAME] || '';
     const userId = verifyToken(token);
     const user = userId ? db.users.find((u) => u.id === userId) : undefined;
     if (!user) {
@@ -2615,6 +2783,20 @@ async function startServer(): Promise<void> {
 
   app.all('/api/*', (req, res) => {
     res.status(404).json({ error: `API route not found: ${req.method} ${req.path}` });
+  });
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err
+        ? Number((err as { status?: unknown }).status) || 500
+        : 500;
+    const message =
+      status === 400
+        ? 'Malformed JSON request payload.'
+        : err instanceof Error && status < 500
+        ? err.message
+        : 'Internal server error.';
+    res.status(status).json({ error: message });
   });
 
   if (!IS_PROD) {

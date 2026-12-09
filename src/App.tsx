@@ -27,12 +27,17 @@ import { ServerModal } from './components/ServerModal';
 import { UserPopover } from './components/UserPopover';
 import {
   api,
+  ApiError,
   BRAND_MARK_URL,
   getStoredToken,
   resolveWsUrl,
   setStoredToken,
 } from './lib/api';
-import { logoutFirebaseIfActive } from './lib/firebaseAuth';
+import {
+  isFirebaseConfigured,
+  logoutFirebaseIfActive,
+  waitForRestoredFirebaseToken,
+} from './lib/firebaseAuth';
 import type {
   ChannelRecord,
   DmThreadRecord,
@@ -74,6 +79,7 @@ function playNotificationChime(): void {
 
 export default function App() {
   const [booting, setBooting] = useState(true);
+  const [bootError, setBootError] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
   const [servers, setServers] = useState<ServerRecord[]>([]);
   const [channels, setChannels] = useState<ChannelRecord[]>([]);
@@ -96,6 +102,9 @@ export default function App() {
   // Messages cache per targetId
   const [messagesByTarget, setMessagesByTarget] = useState<Record<string, MessageRecord[]>>({});
   const [loadingMessagesFor, setLoadingMessagesFor] = useState<string | null>(null);
+  const [messagesErrorByTarget, setMessagesErrorByTarget] = useState<Record<string, string | null>>(
+    {}
+  );
 
   // UI Drawers & Modals
   const [showMemberList, setShowMemberList] = useState(true);
@@ -115,6 +124,8 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastAlert[]>([]);
 
   const activeTargetIdRef = useRef<string | null>(null);
+  const currentUserRef = useRef<PublicUser | null>(null);
+  currentUserRef.current = currentUser;
 
   const usersMap = useMemo(() => {
     const map = new Map<string, PublicUser>();
@@ -122,6 +133,34 @@ export default function App() {
     for (const u of users) map.set(u.id, u);
     return map;
   }, [users, currentUser]);
+
+  const usersMapRef = useRef(usersMap);
+  usersMapRef.current = usersMap;
+
+  const upsertMessage = useCallback(
+    (list: MessageRecord[], incoming: MessageRecord): MessageRecord[] => {
+      const existingById = list.findIndex((m) => m.id === incoming.id);
+      if (existingById !== -1) {
+        const next = [...list];
+        next[existingById] = incoming;
+        return next;
+      }
+      if (incoming.clientNonce) {
+        const existingTemp = list.findIndex(
+          (m) =>
+            m.clientNonce === incoming.clientNonce ||
+            m.id === `temp_${incoming.clientNonce}`
+        );
+        if (existingTemp !== -1) {
+          const next = [...list];
+          next[existingTemp] = incoming;
+          return next;
+        }
+      }
+      return [...list, incoming];
+    },
+    []
+  );
 
   const activeServer = useMemo(
     () =>
@@ -181,14 +220,28 @@ export default function App() {
   );
 
   const loadWorkspace = useCallback(async () => {
-    const token = getStoredToken();
-    if (!token) {
-      setBooting(false);
-      return;
-    }
+    setBootError(null);
     try {
-      const data = await api.getWorkspace();
+      let data;
+      try {
+        data = await api.getWorkspace();
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401 && isFirebaseConfigured()) {
+          const idToken = await waitForRestoredFirebaseToken();
+          if (idToken) {
+            const sessionRes = await api.firebaseSession({ idToken });
+            setStoredToken(sessionRes.token);
+            data = await api.getWorkspace();
+          } else {
+            throw err;
+          }
+        } else {
+          throw err;
+        }
+      }
+
       setCurrentUser(data.user);
+      currentUserRef.current = data.user;
       setServers(data.servers);
       setChannels(data.channels);
       setUsers(data.users);
@@ -197,12 +250,22 @@ export default function App() {
       setUnreadCounts(data.unreadCounts);
       if (pendingCheckoutSessionId) {
         setActiveSpace('store');
-      } else if (data.servers.length > 0) {
-        setActiveSpace(data.servers[0].id);
+      } else {
+        setActiveSpace((curr) =>
+          curr === 'home' && data.servers.length > 0 ? data.servers[0].id : curr
+        );
       }
-    } catch {
-      setStoredToken(null);
-      setCurrentUser(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setStoredToken(null);
+        setCurrentUser(null);
+      } else if (!currentUserRef.current) {
+        setBootError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to reach NEXORA CHAT. Check your connection and try again.'
+        );
+      }
     } finally {
       setBooting(false);
     }
@@ -219,14 +282,9 @@ export default function App() {
     }
   }, []);
 
-  // Load messages when active conversation changes
-  useEffect(() => {
-    if (!currentUser || !currentChatTarget) return;
-    const { type, id } = currentChatTarget;
-    let cancelled = false;
+  const loadMessagesForTarget = useCallback(async (type: 'channel' | 'dm', id: string) => {
     setLoadingMessagesFor(id);
-
-    // Clear unread immediately on view
+    setMessagesErrorByTarget((prev) => ({ ...prev, [id]: null }));
     setUnreadCounts((prev) => {
       if (!prev[id]) return prev;
       const next = { ...prev };
@@ -234,28 +292,40 @@ export default function App() {
       return next;
     });
 
-    api
-      .getMessages(type, id)
-      .then((res) => {
-        if (cancelled) return;
-        setMessagesByTarget((prev) => ({ ...prev, [id]: res.messages }));
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingMessagesFor(null);
+    try {
+      const res = await api.getMessages(type, id);
+      setMessagesByTarget((prev) => {
+        const existingPending = (prev[id] || []).filter(
+          (m) => m.id.startsWith('temp_') && !res.messages.some((srv) => srv.clientNonce && srv.clientNonce === m.clientNonce)
+        );
+        return { ...prev, [id]: [...res.messages, ...existingPending] };
       });
+    } catch (err) {
+      setMessagesErrorByTarget((prev) => ({
+        ...prev,
+        [id]: err instanceof Error ? err.message : 'Unable to load messages.',
+      }));
+    } finally {
+      setLoadingMessagesFor((prev) => (prev === id ? null : prev));
+    }
+  }, []);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [currentUser, currentChatTarget?.type, currentChatTarget?.id]);
+  // Load messages when active conversation changes (keyed strictly by user ID & target)
+  const currentUserId = currentUser?.id;
+  const targetType = currentChatTarget?.type;
+  const targetId = currentChatTarget?.id;
 
-  // WebSocket live connection
   useEffect(() => {
-    if (!currentUser) return;
-    const token = getStoredToken();
-    if (!token) return;
+    if (!currentUserId || !targetType || !targetId) return;
+    void loadMessagesForTarget(targetType, targetId);
+  }, [currentUserId, targetType, targetId, loadMessagesForTarget]);
 
-    const authToken: string = token;
+  // WebSocket live connection (uses in-memory Bearer token or persistent HttpOnly cookie)
+  useEffect(() => {
+    if (!currentUserId) return;
+    const token = getStoredToken();
+    const wsPath = token ? `/ws?token=${encodeURIComponent(token)}` : '/ws';
+
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let pingTimer: number | null = null;
@@ -263,7 +333,7 @@ export default function App() {
 
     function connect() {
       if (disposed) return;
-      ws = new WebSocket(resolveWsUrl(`/ws?token=${encodeURIComponent(authToken)}`));
+      ws = new WebSocket(resolveWsUrl(wsPath));
 
       ws.onopen = () => {
         pingTimer = window.setInterval(() => {
@@ -298,7 +368,7 @@ export default function App() {
               u.id === event.userId ? { ...u, effectiveStatus: event.effectiveStatus } : u
             )
           );
-          if (currentUser && event.userId === currentUser.id) {
+          if (currentUserRef.current && event.userId === currentUserRef.current.id) {
             setCurrentUser((prev) =>
               prev ? { ...prev, effectiveStatus: event.effectiveStatus } : prev
             );
@@ -312,7 +382,7 @@ export default function App() {
               ? prev.map((u) => (u.id === event.user.id ? event.user : u))
               : [...prev, event.user];
           });
-          if (currentUser && event.user.id === currentUser.id) {
+          if (currentUserRef.current && event.user.id === currentUserRef.current.id) {
             setCurrentUser(event.user);
           }
           break;
@@ -370,11 +440,10 @@ export default function App() {
         }
         case 'message:created': {
           const msg = event.message;
-          setMessagesByTarget((prev) => {
-            const list = prev[msg.targetId] || [];
-            if (list.some((m) => m.id === msg.id)) return prev;
-            return { ...prev, [msg.targetId]: [...list, msg] };
-          });
+          setMessagesByTarget((prev) => ({
+            ...prev,
+            [msg.targetId]: upsertMessage(prev[msg.targetId] || [], msg),
+          }));
 
           if (msg.targetType === 'dm') {
             setDmThreads((prev) =>
@@ -384,15 +453,15 @@ export default function App() {
             );
           }
 
-          if (currentUser && msg.authorId !== currentUser.id) {
+          if (currentUserRef.current && msg.authorId !== currentUserRef.current.id) {
             if (activeTargetIdRef.current === msg.targetId) {
-              void api.markRead(msg.targetId);
+              void api.markRead(msg.targetId).catch(() => {});
             } else {
               setUnreadCounts((prev) => ({
                 ...prev,
                 [msg.targetId]: (prev[msg.targetId] || 0) + 1,
               }));
-              const sender = usersMap.get(msg.authorId)?.username || 'New message';
+              const sender = usersMapRef.current.get(msg.authorId)?.username || 'New message';
               pushToast(
                 sender,
                 msg.content || 'Sent an image',
@@ -496,11 +565,12 @@ export default function App() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [currentUser?.id, pushToast, usersMap]);
+  }, [currentUserId, pushToast, upsertMessage]);
 
-  function handleLogout() {
-    void logoutFirebaseIfActive();
+  async function handleLogout() {
+    await Promise.allSettled([api.logout(), logoutFirebaseIfActive()]);
     setStoredToken(null);
+    setBootError(null);
     setCurrentUser(null);
     setServers([]);
     setChannels([]);
@@ -508,7 +578,10 @@ export default function App() {
     setFriendships([]);
     setDmThreads([]);
     setMessagesByTarget({});
+    setMessagesErrorByTarget({});
     setUnreadCounts({});
+    setActiveSpace('home');
+    setActiveHomeTarget('friends');
     setProfileModalOpen(false);
   }
 
@@ -540,11 +613,36 @@ export default function App() {
     );
   }
 
+  if (bootError && !currentUser) {
+    return (
+      <div className="min-h-screen bg-[#111214] flex items-center justify-center p-6 text-zinc-200">
+        <div className="w-full max-w-md rounded-2xl bg-[#18191D] border border-white/10 p-6 space-y-4 text-center">
+          <h1 className="font-display text-lg font-bold text-white">Connection Interrupted</h1>
+          <p className="text-sm text-zinc-400">{bootError}</p>
+          <div className="flex items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setBooting(true);
+                void loadWorkspace();
+              }}
+              className="px-4 py-2 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-sm font-semibold cursor-pointer"
+            >
+              Retry Connection
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!currentUser) {
     return (
       <AuthScreen
         onAuthenticated={(user) => {
+          currentUserRef.current = user;
           setCurrentUser(user);
+          setBootError(null);
           void loadWorkspace();
         }}
       />
@@ -1169,6 +1267,10 @@ export default function App() {
           usersMap={usersMap}
           messages={messagesByTarget[currentChatTarget.id] || []}
           loadingMessages={loadingMessagesFor === currentChatTarget.id}
+          messagesError={messagesErrorByTarget[currentChatTarget.id] || null}
+          onRetryMessages={() =>
+            void loadMessagesForTarget(currentChatTarget.type, currentChatTarget.id)
+          }
           showMemberList={showMemberList}
           onToggleMemberList={() => {
             if (window.innerWidth < 1024) {
@@ -1179,12 +1281,25 @@ export default function App() {
           }}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           onSelectUser={(u) => setInspectedUser(u)}
+          onOptimisticMessage={(msg) => {
+            setMessagesByTarget((prev) => ({
+              ...prev,
+              [msg.targetId]: upsertMessage(prev[msg.targetId] || [], msg),
+            }));
+          }}
           onMessageSent={(msg) => {
-            setMessagesByTarget((prev) => {
-              const list = prev[msg.targetId] || [];
-              if (list.some((m) => m.id === msg.id)) return prev;
-              return { ...prev, [msg.targetId]: [...list, msg] };
-            });
+            setMessagesByTarget((prev) => ({
+              ...prev,
+              [msg.targetId]: upsertMessage(prev[msg.targetId] || [], msg),
+            }));
+          }}
+          onMessageSendFailed={(tempId) => {
+            setMessagesByTarget((prev) => ({
+              ...prev,
+              [currentChatTarget.id]: (prev[currentChatTarget.id] || []).filter(
+                (m) => m.id !== tempId
+              ),
+            }));
           }}
           onMessageUpdated={(msg) => {
             setMessagesByTarget((prev) => {

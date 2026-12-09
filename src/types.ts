@@ -114,6 +114,7 @@ export interface MessageRecord {
   reactions: ReactionRecord[];
   editedAt: string | null;
   createdAt: string;
+  clientNonce?: string;
 }
 
 export interface FriendshipRecord {

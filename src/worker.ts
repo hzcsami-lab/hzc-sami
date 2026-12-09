@@ -66,7 +66,11 @@ export interface WorkerEnv {
   FIREBASE_PROJECT_ID?: string;
   VITE_FIREBASE_PROJECT_ID?: string;
   APP_URL?: string;
+  ALLOWED_ORIGINS?: string;
 }
+
+const SESSION_COOKIE_NAME = 'nexora_session';
+const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 
 interface StoredUser {
   id: string;
@@ -351,6 +355,135 @@ function sanitizeChannelName(raw: string): string {
   return cleaned || 'general';
 }
 
+function normalizePathname(pathname: string): string {
+  if (pathname.length > 1 && pathname.endsWith('/')) {
+    return pathname.replace(/\/+$/, '') || '/';
+  }
+  return pathname;
+}
+
+function parseCookies(cookieHeader: string | null): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  if (!cookieHeader) return cookies;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const rawVal = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      cookies[key] = decodeURIComponent(rawVal);
+    } catch {
+      cookies[key] = rawVal;
+    }
+  }
+  return cookies;
+}
+
+function isSecureWorkerRequest(request: Request, env: WorkerEnv): boolean {
+  const forwardedProto = request.headers.get('X-Forwarded-Proto');
+  if (forwardedProto && forwardedProto.split(',')[0].trim() === 'https') {
+    return true;
+  }
+  try {
+    if (new URL(request.url).protocol === 'https:') return true;
+  } catch {
+    // Ignore malformed URL
+  }
+  return Boolean(env.APP_URL?.trim().startsWith('https://'));
+}
+
+function sessionCookieHeader(
+  request: Request,
+  env: WorkerEnv,
+  token: string,
+  clear = false
+): string {
+  const secure = isSecureWorkerRequest(request, env);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${clear ? '' : encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${clear ? 0 : SESSION_MAX_AGE_SECONDS}`,
+    'HttpOnly',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) {
+    attrs.push('Secure', 'Partitioned');
+  }
+  return attrs.join('; ');
+}
+
+function isAllowedWorkerCorsOrigin(
+  origin: string | null,
+  requestUrl: URL,
+  env: WorkerEnv
+): boolean {
+  if (!origin) return false;
+  let normalizedOrigin: string;
+  try {
+    normalizedOrigin = new URL(origin).origin;
+  } catch {
+    return false;
+  }
+  if (normalizedOrigin === requestUrl.origin) {
+    return true;
+  }
+  if (env.APP_URL?.trim()) {
+    try {
+      if (normalizedOrigin === new URL(env.APP_URL.trim()).origin) return true;
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
+  const extra = (env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const item of extra) {
+    try {
+      if (normalizedOrigin === new URL(item).origin) return true;
+    } catch {
+      if (normalizedOrigin === item) return true;
+    }
+  }
+  return false;
+}
+
+function buildCorsHeaders(request: Request, env: WorkerEnv): Record<string, string> {
+  const origin = request.headers.get('Origin');
+  const url = new URL(request.url);
+  if (!origin || !isAllowedWorkerCorsOrigin(origin, url, env)) {
+    return {};
+  }
+  return {
+    'Access-Control-Allow-Origin': origin,
+    Vary: 'Origin',
+    'Access-Control-Allow-Credentials': 'true',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With',
+    'Access-Control-Max-Age': '86400',
+  };
+}
+
+function withCors(response: Response, request: Request, env: WorkerEnv): Response {
+  const cors = buildCorsHeaders(request, env);
+  const entries = Object.entries(cors);
+  if (entries.length === 0) return response;
+  const headers = new Headers(response.headers);
+  for (const [k, v] of entries) {
+    if (k.toLowerCase() === 'vary') {
+      headers.append(k, v);
+    } else {
+      headers.set(k, v);
+    }
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
     status,
@@ -414,6 +547,7 @@ export class NexoraStoreDO {
   private db: DatabaseSchema = structuredClone(DEFAULT_DB);
   private sessionSecret = '';
   private loaded = false;
+  private saveQueue: Promise<void> = Promise.resolve();
 
   constructor(ctx: CfDurableObjectState, env: WorkerEnv) {
     this.ctx = ctx;
@@ -511,7 +645,11 @@ export class NexoraStoreDO {
   }
 
   private async saveDb(): Promise<void> {
-    await putChunkedString(this.ctx.storage, 'nexora_db_v1', JSON.stringify(this.db));
+    const run = this.saveQueue.then(() =>
+      putChunkedString(this.ctx.storage, 'nexora_db_v1', JSON.stringify(this.db))
+    );
+    this.saveQueue = run.catch(() => {});
+    await run;
   }
 
   private isSocketOnline(userId: string): boolean {
@@ -624,13 +762,31 @@ export class NexoraStoreDO {
     }
   }
 
-  private async authenticateRequest(request: Request): Promise<StoredUser | null> {
+  private async authenticateRequest(
+    request: Request
+  ): Promise<{ user: StoredUser | null; csrfRejected?: boolean }> {
     const header = request.headers.get('Authorization') || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-    if (!token) return null;
+    const bearerToken = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const cookies = parseCookies(request.headers.get('Cookie'));
+    const cookieToken = cookies[SESSION_COOKIE_NAME] || '';
+    const token = bearerToken || cookieToken;
+    if (!token) return { user: null };
+
+    const method = request.method.toUpperCase();
+    if (!bearerToken && cookieToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+      const requestedWith = request.headers.get('X-Requested-With');
+      const origin = request.headers.get('Origin');
+      if (
+        requestedWith !== 'XMLHttpRequest' &&
+        !isAllowedWorkerCorsOrigin(origin, new URL(request.url), this.env)
+      ) {
+        return { user: null, csrfRejected: true };
+      }
+    }
+
     const userId = await this.verifyToken(token);
-    if (!userId) return null;
-    return this.db.users.find((u) => u.id === userId) || null;
+    if (!userId) return { user: null };
+    return { user: this.db.users.find((u) => u.id === userId) || null };
   }
 
   private recordAuditLog(params: {
@@ -838,18 +994,39 @@ export class NexoraStoreDO {
   }
 
   async fetch(request: Request): Promise<Response> {
+    try {
+      const response = await this.handleFetch(request);
+      if (response.status === 101) return response;
+      return withCors(response, request, this.env);
+    } catch (err) {
+      console.error('NexoraStoreDO unhandled error:', err);
+      return withCors(
+        jsonResponse({ error: 'Internal server error processing request.' }, 500),
+        request,
+        this.env
+      );
+    }
+  }
+
+  private async handleFetch(request: Request): Promise<Response> {
     await this.ensureLoaded();
 
     const url = new URL(request.url);
-    const pathname = url.pathname;
+    const pathname = normalizePathname(url.pathname);
     const method = request.method.toUpperCase();
+
+    // Handle CORS preflight cleanly for all API & upload routes
+    if (method === 'OPTIONS' && (pathname.startsWith('/api/') || pathname === '/api' || pathname.startsWith('/uploads/'))) {
+      return new Response(null, { status: 204 });
+    }
 
     // WebSocket Upgrade
     if (pathname === '/ws') {
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
         return jsonResponse({ error: 'WebSocket upgrade required.' }, 426);
       }
-      const token = url.searchParams.get('token') || '';
+      const cookies = parseCookies(request.headers.get('Cookie'));
+      const token = url.searchParams.get('token') || cookies[SESSION_COOKIE_NAME] || '';
       const userId = await this.verifyToken(token);
       const user = userId ? this.db.users.find((u) => u.id === userId) : undefined;
       if (!user) {
@@ -1031,7 +1208,11 @@ export class NexoraStoreDO {
       await this.saveDb();
 
       const token = await this.signToken(newUser.id);
-      return jsonResponse({ token, user: this.toPublicUser(newUser) }, 201);
+      return jsonResponse(
+        { token, user: this.toPublicUser(newUser) },
+        201,
+        { 'Set-Cookie': sessionCookieHeader(request, this.env, token) }
+      );
     }
 
     // Auth: Login
@@ -1057,7 +1238,11 @@ export class NexoraStoreDO {
       }
 
       const token = await this.signToken(user.id);
-      return jsonResponse({ token, user: this.toPublicUser(user) });
+      return jsonResponse(
+        { token, user: this.toPublicUser(user) },
+        200,
+        { 'Set-Cookie': sessionCookieHeader(request, this.env, token) }
+      );
     }
 
     // Auth: Firebase ID Token Exchange
@@ -1134,11 +1319,29 @@ export class NexoraStoreDO {
       }
 
       const token = await this.signToken(user.id);
-      return jsonResponse({ token, user: this.toPublicUser(user) });
+      return jsonResponse(
+        { token, user: this.toPublicUser(user) },
+        200,
+        { 'Set-Cookie': sessionCookieHeader(request, this.env, token) }
+      );
+    }
+
+    // Auth: Logout (always clears persistent session cookie)
+    if (pathname === '/api/auth/logout') {
+      if (method !== 'POST') return methodNotAllowed(['POST']);
+      return jsonResponse(
+        { ok: true },
+        200,
+        { 'Set-Cookie': sessionCookieHeader(request, this.env, '', true) }
+      );
     }
 
     // All remaining /api/* routes require authentication
-    const user = await this.authenticateRequest(request);
+    const authResult = await this.authenticateRequest(request);
+    if (authResult.csrfRejected) {
+      return jsonResponse({ error: 'Cross-site request rejected.' }, 403);
+    }
+    const user = authResult.user;
     if (!user) {
       return jsonResponse({ error: 'Authentication required' }, 401);
     }
@@ -2270,19 +2473,25 @@ export class NexoraStoreDO {
           content?: string;
           imageUrl?: string | null;
           replyToId?: string | null;
+          clientNonce?: string;
         }>(request);
-        const content = (body?.content || '').trim().slice(0, 2000);
+        if (!body) return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+        const content = (body.content || '').trim().slice(0, 2000);
         const imageUrl =
-          typeof body?.imageUrl === 'string' &&
+          typeof body.imageUrl === 'string' &&
           /^\/uploads\/[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|gif)$/.test(body.imageUrl)
             ? body.imageUrl
             : null;
+        const clientNonce =
+          typeof body.clientNonce === 'string' && /^[a-zA-Z0-9_-]{4,64}$/.test(body.clientNonce)
+            ? body.clientNonce
+            : undefined;
         if (!content && !imageUrl) {
           return jsonResponse({ error: 'Message cannot be empty.' }, 400);
         }
 
         let replyTo: MessageReplyRef | null = null;
-        if (body?.replyToId) {
+        if (body.replyToId) {
           const targetMsg = this.db.messages.find(
             (m) =>
               m.id === body.replyToId && m.targetType === targetType && m.targetId === targetId
@@ -2302,6 +2511,7 @@ export class NexoraStoreDO {
         const now = new Date().toISOString();
         const message: MessageRecord = {
           id: generateId('msg'),
+          ...(clientNonce ? { clientNonce } : {}),
           targetType,
           targetId,
           authorId: user.id,
@@ -2654,16 +2864,25 @@ export class NexoraStoreDO {
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
-    const { pathname } = url;
+    const pathname = normalizePathname(url.pathname);
 
-    if (pathname.startsWith('/api/') || pathname === '/ws' || pathname.startsWith('/uploads/')) {
+    if (
+      pathname.startsWith('/api/') ||
+      pathname === '/api' ||
+      pathname === '/ws' ||
+      pathname.startsWith('/uploads/')
+    ) {
       if (!env.NEXORA_STORE) {
-        return jsonResponse(
-          {
-            error:
-              'NEXORA_STORE Durable Object binding is missing. Deploy with wrangler.jsonc to enable API routes.',
-          },
-          503
+        return withCors(
+          jsonResponse(
+            {
+              error:
+                'NEXORA_STORE Durable Object binding is missing. Deploy with wrangler.jsonc to enable API routes.',
+            },
+            503
+          ),
+          request,
+          env
         );
       }
       const id = env.NEXORA_STORE.idFromName('global-workspace-v1');

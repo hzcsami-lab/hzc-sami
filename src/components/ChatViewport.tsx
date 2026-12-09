@@ -39,11 +39,15 @@ interface ChatViewportProps {
   usersMap: Map<string, PublicUser>;
   messages: MessageRecord[];
   loadingMessages: boolean;
+  messagesError?: string | null;
+  onRetryMessages?: () => void;
   showMemberList: boolean;
   onToggleMemberList: () => void;
   onOpenMobileNav: () => void;
   onSelectUser: (user: PublicUser) => void;
+  onOptimisticMessage: (message: MessageRecord) => void;
   onMessageSent: (message: MessageRecord) => void;
+  onMessageSendFailed: (tempId: string) => void;
   onMessageUpdated: (message: MessageRecord) => void;
   onMessageDeleted: (messageId: string) => void;
 }
@@ -71,11 +75,15 @@ export function ChatViewport({
   usersMap,
   messages,
   loadingMessages,
+  messagesError,
+  onRetryMessages,
   showMemberList,
   onToggleMemberList,
   onOpenMobileNav,
   onSelectUser,
+  onOptimisticMessage,
   onMessageSent,
+  onMessageSendFailed,
   onMessageUpdated,
   onMessageDeleted,
 }: ChatViewportProps) {
@@ -96,6 +104,7 @@ export function ChatViewport({
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const sendingRef = useRef(false);
 
   const activeTargetId = mode === 'channel' ? channel?.id : dmThreadId;
   const serverReadOnly = mode === 'channel' && Boolean(server && server.status !== 'active');
@@ -157,31 +166,74 @@ export function ChatViewport({
 
   async function submitMessage(e?: FormEvent) {
     e?.preventDefault();
-    if ((!draft.trim() && !pendingImageDataUrl) || sending || isRestrictedChannel || !activeTargetId) {
+    const content = draft.trim();
+    if (
+      (!content && !pendingImageDataUrl) ||
+      sending ||
+      sendingRef.current ||
+      isRestrictedChannel ||
+      !activeTargetId
+    ) {
       return;
     }
 
+    const imageSnapshot = pendingImageDataUrl;
+    const replySnapshot = replyTo;
+    const clientNonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    const tempId = `temp_${clientNonce}`;
+
+    sendingRef.current = true;
     setSending(true);
     setError(null);
+
+    onOptimisticMessage({
+      id: tempId,
+      clientNonce,
+      targetType: mode,
+      targetId: activeTargetId,
+      authorId: currentUser.id,
+      content,
+      imageUrl: imageSnapshot || null,
+      replyTo: replySnapshot
+        ? {
+            id: replySnapshot.id,
+            authorId: replySnapshot.authorId,
+            authorUsername: usersMap.get(replySnapshot.authorId)?.username || 'Member',
+            content: replySnapshot.content.slice(0, 140),
+            hasImage: Boolean(replySnapshot.imageUrl),
+          }
+        : null,
+      reactions: [],
+      editedAt: null,
+      createdAt: new Date().toISOString(),
+    });
+
+    setDraft('');
+    setPendingImageDataUrl(null);
+    setReplyTo(null);
+    setComposerEmojiOpen(false);
+
     try {
       let uploadedUrl: string | null = null;
-      if (pendingImageDataUrl) {
-        const up = await api.uploadImage(pendingImageDataUrl);
+      if (imageSnapshot) {
+        const up = await api.uploadImage(imageSnapshot);
         uploadedUrl = up.url;
       }
       const res = await api.sendMessage(mode, activeTargetId, {
-        content: draft.trim(),
+        content,
         imageUrl: uploadedUrl,
-        replyToId: replyTo?.id || null,
+        replyToId: replySnapshot?.id || null,
+        clientNonce,
       });
       onMessageSent(res.message);
-      setDraft('');
-      setPendingImageDataUrl(null);
-      setReplyTo(null);
-      setComposerEmojiOpen(false);
     } catch (err) {
+      onMessageSendFailed(tempId);
+      setDraft((prev) => prev || content);
+      if (imageSnapshot) setPendingImageDataUrl((prev) => prev || imageSnapshot);
+      if (replySnapshot) setReplyTo((prev) => prev || replySnapshot);
       setError(err instanceof Error ? err.message : 'Failed to send message.');
     } finally {
+      sendingRef.current = false;
       setSending(false);
       inputRef.current?.focus();
     }
@@ -343,11 +395,26 @@ export function ChatViewport({
 
       {/* Message Stream */}
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-1">
-        {loadingMessages ? (
+        {loadingMessages && visibleMessages.length === 0 ? (
           <div className="h-full flex items-center justify-center">
             <div className="flex items-center gap-2.5 text-sm text-zinc-400">
               <Loader2 className="w-4 h-4 animate-spin text-[#6D5DF6]" />
               <span>Loading messages...</span>
+            </div>
+          </div>
+        ) : messagesError && visibleMessages.length === 0 ? (
+          <div className="h-full flex items-center justify-center">
+            <div className="max-w-sm rounded-2xl bg-[#212329] border border-rose-500/30 p-5 text-center space-y-3">
+              <p className="text-sm text-rose-300">{messagesError}</p>
+              {onRetryMessages && (
+                <button
+                  type="button"
+                  onClick={onRetryMessages}
+                  className="px-4 py-1.5 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Retry
+                </button>
+              )}
             </div>
           </div>
         ) : visibleMessages.length === 0 ? (
@@ -393,6 +460,7 @@ export function ChatViewport({
 
             const isOwn = msg.authorId === currentUser.id;
             const isEditing = editingId === msg.id;
+            const isPending = msg.id.startsWith('temp_');
 
             return (
               <div
@@ -400,9 +468,12 @@ export function ChatViewport({
                 id={`msg-${msg.id}`}
                 className={`group relative rounded-xl px-2.5 -mx-2.5 py-1 transition-colors hover:bg-white/[0.025] ${
                   grouped ? 'mt-0.5' : 'mt-3.5 pt-1.5'
-                } ${highlightedId === msg.id ? 'bg-[#6D5DF6]/15 ring-1 ring-[#6D5DF6]/40' : ''}`}
+                } ${highlightedId === msg.id ? 'bg-[#6D5DF6]/15 ring-1 ring-[#6D5DF6]/40' : ''} ${
+                  isPending ? 'opacity-70' : ''
+                }`}
               >
                 {/* Hover Action Bar */}
+                {!isPending && (
                 <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute -top-3.5 right-2 z-10 flex items-center gap-0.5 p-0.5 rounded-lg bg-[#212329] border border-white/10 shadow-lg">
                   <button
                     type="button"
@@ -456,6 +527,7 @@ export function ChatViewport({
                     </>
                   )}
                 </div>
+                )}
 
                 {/* Reaction Popover */}
                 {reactionTargetId === msg.id && (
