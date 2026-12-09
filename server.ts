@@ -29,9 +29,11 @@ import type {
   StoreSku,
   WsServerEvent,
 } from './src/types.ts';
+import { verifyFirebaseIdToken } from './src/lib/firebaseVerify.ts';
 
 interface StoredUser {
   id: string;
+  firebaseUid?: string;
   username: string;
   email: string;
   passwordHash: string;
@@ -713,7 +715,16 @@ async function startServer(): Promise<void> {
   app.use(express.json({ limit: '8mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'nexora-chat' });
+    res.json({ ok: true, service: 'nexora-chat', runtime: 'node' });
+  });
+
+  app.get('/api/auth/config', (_req, res) => {
+    const projectId = (
+      process.env.FIREBASE_PROJECT_ID ||
+      process.env.VITE_FIREBASE_PROJECT_ID ||
+      ''
+    ).trim();
+    res.json({ firebaseConfigured: Boolean(projectId) });
   });
 
   // Serve validated image uploads safely with path confinement
@@ -817,6 +828,98 @@ async function startServer(): Promise<void> {
     if (!user || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
       res.status(401).json({ error: 'Invalid credentials. Please check your login details.' });
       return;
+    }
+
+    const token = signToken(user.id);
+    res.json({ token, user: toPublicUser(user) });
+  });
+
+  // Auth: Firebase ID Token Exchange (when Firebase Auth is configured)
+  app.post('/api/auth/firebase', async (req, res) => {
+    const body = req.body as {
+      idToken?: string;
+      username?: string;
+      avatarUrl?: string;
+    };
+    const idToken = (body.idToken || '').trim();
+    if (!idToken) {
+      res.status(400).json({ error: 'Firebase ID token is required.' });
+      return;
+    }
+
+    const projectId = (
+      process.env.FIREBASE_PROJECT_ID ||
+      process.env.VITE_FIREBASE_PROJECT_ID ||
+      ''
+    ).trim();
+    if (!projectId) {
+      res.status(503).json({ error: 'FIREBASE_PROJECT_ID is not configured on the server.' });
+      return;
+    }
+
+    let verified;
+    try {
+      verified = await verifyFirebaseIdToken(idToken, projectId);
+    } catch (err) {
+      res.status(401).json({
+        error: err instanceof Error ? err.message : 'Invalid Firebase token.',
+      });
+      return;
+    }
+
+    let user = db.users.find(
+      (u) => u.firebaseUid === verified.uid || (verified.email && u.email === verified.email)
+    );
+
+    if (!user) {
+      const baseRaw =
+        body.username ||
+        verified.name ||
+        (verified.email ? verified.email.split('@')[0] : 'member');
+      let base = baseRaw
+        .trim()
+        .replace(/[^a-zA-Z0-9_.-]/g, '_')
+        .slice(0, 20);
+      if (base.length < 2) base = 'nexora_user';
+      let chosenName = base;
+      if (db.users.some((u) => u.username.toLowerCase() === chosenName.toLowerCase())) {
+        for (let i = 1; i <= 999; i++) {
+          const candidate = `${base.slice(0, 19)}_${i}`;
+          if (!db.users.some((u) => u.username.toLowerCase() === candidate.toLowerCase())) {
+            chosenName = candidate;
+            break;
+          }
+        }
+      }
+
+      const avatarChoice =
+        body.avatarUrl && PRESET_AVATARS.includes(body.avatarUrl)
+          ? body.avatarUrl
+          : PRESET_AVATARS[db.users.length % PRESET_AVATARS.length];
+      const { salt, hash } = hashPassword(crypto.randomBytes(24).toString('hex'));
+
+      user = {
+        id: generateId('usr'),
+        firebaseUid: verified.uid,
+        username: chosenName,
+        email: verified.email || `${verified.uid}@firebase.local`,
+        passwordHash: hash,
+        passwordSalt: salt,
+        avatarUrl: avatarChoice,
+        bannerUrl: null,
+        profileTheme: 'default',
+        avatarDecoration: 'none',
+        bio: '',
+        platformRole: 'member',
+        entitlements: [],
+        statusPreference: 'online',
+        createdAt: new Date().toISOString(),
+      };
+      db.users.push(user);
+      scheduleSave();
+    } else if (!user.firebaseUid) {
+      user.firebaseUid = verified.uid;
+      scheduleSave();
     }
 
     const token = signToken(user.id);
@@ -2508,6 +2611,10 @@ async function startServer(): Promise<void> {
         }
       }
     });
+  });
+
+  app.all('/api/*', (req, res) => {
+    res.status(404).json({ error: `API route not found: ${req.method} ${req.path}` });
   });
 
   if (!IS_PROD) {

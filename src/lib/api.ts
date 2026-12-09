@@ -95,6 +95,22 @@ export const AVATAR_DECORATIONS: Record<
   cobalt_crest: { label: 'Cobalt Crest', description: 'Segmented dual-tone shield ring' },
 };
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+
+export function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//.test(path)) return path;
+  return API_BASE ? `${API_BASE}${path}` : path;
+}
+
+export function resolveWsUrl(pathWithQuery: string): string {
+  if (API_BASE) {
+    const wsBase = API_BASE.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
+    return `${wsBase}${pathWithQuery}`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}${pathWithQuery}`;
+}
+
 // Held strictly in JS memory rather than browser storage
 let inMemoryToken: string | null = null;
 
@@ -124,16 +140,48 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(path, {
-    ...options,
-    headers,
-  });
-
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
-  if (!res.ok) {
-    throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
+  const method = (options.method || 'GET').toUpperCase();
+  let res: Response;
+  try {
+    res = await fetch(resolveApiUrl(path), {
+      ...options,
+      method,
+      headers,
+    });
+  } catch {
+    throw new ApiError(
+      'Unable to reach the NEXORA CHAT server. Check your connection and try again.',
+      0
+    );
   }
-  return data;
+
+  const rawText = await res.text().catch(() => '');
+  let data: ({ error?: string } & Partial<T>) | null = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as { error?: string } & Partial<T>;
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!res.ok) {
+    if (data?.error) {
+      throw new ApiError(data.error, res.status);
+    }
+    if (res.status === 405) {
+      throw new ApiError(
+        `API route rejected ${method} ${path} (HTTP 405). Ensure the Cloudflare Worker backend handles /api/* routes.`,
+        405
+      );
+    }
+    if (res.status === 404) {
+      throw new ApiError(`API endpoint not found (${path}).`, 404);
+    }
+    throw new ApiError(`Request failed (${res.status})`, res.status);
+  }
+
+  return (data ?? {}) as T;
 }
 
 export function readFileAsDataUrl(file: File): Promise<string> {
@@ -168,6 +216,17 @@ export const api = {
 
   login(payload: { identifier: string; password: string }): Promise<{ token: string; user: PublicUser }> {
     return request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  firebaseSession(payload: {
+    idToken: string;
+    username?: string;
+    avatarUrl?: string;
+  }): Promise<{ token: string; user: PublicUser }> {
+    return request('/api/auth/firebase', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

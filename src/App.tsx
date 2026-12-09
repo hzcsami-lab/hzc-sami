@@ -25,7 +25,14 @@ import { PremiumStore } from './components/PremiumStore';
 import { ProfileSettingsModal } from './components/ProfileSettingsModal';
 import { ServerModal } from './components/ServerModal';
 import { UserPopover } from './components/UserPopover';
-import { api, BRAND_MARK_URL, getStoredToken, setStoredToken } from './lib/api';
+import {
+  api,
+  BRAND_MARK_URL,
+  getStoredToken,
+  resolveWsUrl,
+  setStoredToken,
+} from './lib/api';
+import { logoutFirebaseIfActive } from './lib/firebaseAuth';
 import type {
   ChannelRecord,
   DmThreadRecord,
@@ -256,8 +263,7 @@ export default function App() {
 
     function connect() {
       if (disposed) return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${window.location.host}/ws?token=${encodeURIComponent(authToken)}`);
+      ws = new WebSocket(resolveWsUrl(`/ws?token=${encodeURIComponent(authToken)}`));
 
       ws.onopen = () => {
         pingTimer = window.setInterval(() => {
@@ -493,6 +499,7 @@ export default function App() {
   }, [currentUser?.id, pushToast, usersMap]);
 
   function handleLogout() {
+    void logoutFirebaseIfActive();
     setStoredToken(null);
     setCurrentUser(null);
     setServers([]);
