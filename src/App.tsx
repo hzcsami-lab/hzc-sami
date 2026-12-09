@@ -3,10 +3,13 @@ import {
   BadgeCheck,
   Bell,
   Bot,
+  Check,
   ChevronDown,
   ChevronRight,
+  Compass,
   Crown,
   Flag,
+  GraduationCap,
   Hash,
   History,
   KeyRound,
@@ -24,7 +27,9 @@ import {
   Settings,
   Shield,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
+  Trash2,
   Trophy,
   UserPlus,
   Users,
@@ -33,11 +38,15 @@ import {
   X,
 } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
-import { Avatar, NameText } from './components/Avatar';
+import { Avatar, NameText, RankBadges } from './components/Avatar';
 import { CallOverlay, type ActiveCallSession } from './components/CallOverlay';
 import { ChannelModal } from './components/ChannelModal';
 import { ChatViewport, type ForwardDestination } from './components/ChatViewport';
 import { CommunityHub } from './components/CommunityHub';
+import { DiscoverServersView } from './components/DiscoverServersView';
+import { DownloadAppView } from './components/DownloadAppView';
+import { EduAiView } from './components/EduAiView';
+import { EmergencyAlertBanner } from './components/EmergencyAlertBanner';
 import { FriendsView } from './components/FriendsView';
 import { GroupDmModal } from './components/GroupDmModal';
 import { NexoraAiDrawer } from './components/NexoraAiDrawer';
@@ -46,6 +55,7 @@ import { PremiumStore } from './components/PremiumStore';
 import { ProfileSettingsModal } from './components/ProfileSettingsModal';
 import { ServerModal } from './components/ServerModal';
 import { ServerStudioModal } from './components/ServerStudioModal';
+import { StoryViewerModal } from './components/StoryViewerModal';
 import { SupportCenter } from './components/SupportCenter';
 import { UserPopover } from './components/UserPopover';
 import { WalletView } from './components/WalletView';
@@ -63,18 +73,27 @@ import {
   waitForRestoredFirebaseToken,
 } from './lib/firebaseAuth';
 import type {
+  ApkReleaseRecord,
   BookmarkRecord,
   ChannelCategoryRecord,
   ChannelRecord,
+  CustomEmojiRecord,
+  CustomStickerRecord,
   DmThreadRecord,
+  EmergencyAlertRecord,
   FriendshipRecord,
   GroupDmRecord,
   MessageRecord,
   NotificationPrefs,
+  NotificationRecord,
+  PrivacySettings,
+  PublicProfileStory,
   PublicUser,
+  RankDefinition,
   ReactionRoleBinding,
   ServerRecord,
   ServerRoleRecord,
+  ServerVisibility,
   StoreSku,
   WsServerEvent,
 } from './types';
@@ -86,17 +105,17 @@ interface ToastAlert {
   onClick?: () => void;
 }
 
-interface NotificationAlertItem {
-  id: string;
-  title: string;
-  body: string;
-  kind: string;
-  createdAt: string;
-  read: boolean;
-  linkSpace?: string;
-}
-
-type WorkspaceSpace = 'home' | 'hub' | 'store' | 'wallet' | 'support' | 'owner' | string;
+type WorkspaceSpace =
+  | 'home'
+  | 'discover'
+  | 'edu_ai'
+  | 'download'
+  | 'hub'
+  | 'store'
+  | 'wallet'
+  | 'support'
+  | 'owner'
+  | string;
 
 function playNotificationChime(): void {
   try {
@@ -136,10 +155,23 @@ export default function App() {
   const [groupDms, setGroupDms] = useState<GroupDmRecord[]>([]);
   const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
+  const [privacySettings, setPrivacySettings] = useState<PrivacySettings>({
+    friendRequestScope: 'everyone',
+    dmScope: 'everyone',
+    hideLastActive: false,
+    hideActivity: false,
+  });
+  const [ranks, setRanks] = useState<RankDefinition[]>([]);
+  const [emergencyAlerts, setEmergencyAlerts] = useState<EmergencyAlertRecord[]>([]);
+  const [stories, setStories] = useState<PublicProfileStory[]>([]);
+  const [customEmojis, setCustomEmojis] = useState<CustomEmojiRecord[]>([]);
+  const [customStickers, setCustomStickers] = useState<CustomStickerRecord[]>([]);
+  const [apkRelease, setApkRelease] = useState<ApkReleaseRecord | null>(null);
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>({
     dnd: false,
     soundEnabled: true,
     mutedTargetIds: [],
+    browserPushEnabled: false,
   });
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [voiceOccupancy, setVoiceOccupancy] = useState<Record<string, string[]>>({});
@@ -153,6 +185,9 @@ export default function App() {
   const [activeChannelByServer, setActiveChannelByServer] = useState<Record<string, string>>({});
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [storeHighlightSku, setStoreHighlightSku] = useState<StoreSku | null>(null);
+  const [ownerInitialTab, setOwnerInitialTab] = useState<'servers' | 'apk' | undefined>(undefined);
+  const [hasUnsavedChatDraft, setHasUnsavedChatDraft] = useState(false);
+  const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
   const [pendingCheckoutSessionId, setPendingCheckoutSessionId] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
     const sid = params.get('checkout_session_id');
@@ -181,9 +216,22 @@ export default function App() {
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
+  const [globalSearchScope, setGlobalSearchScope] = useState<'all' | 'channels' | 'dms' | 'users' | 'servers'>('all');
+  const [globalSearchAuthor, setGlobalSearchAuthor] = useState('');
+  const [remoteSearchLoading, setRemoteSearchLoading] = useState(false);
+  const [remoteSearchResults, setRemoteSearchResults] = useState<{
+    messages: Array<MessageRecord & { authorUsername: string; authorAvatarUrl: string; contextLabel: string; serverId?: string }>;
+    users: PublicUser[];
+    servers: Array<{ id: string; name: string; iconUrl: string | null; iconColor: string; visibility: ServerVisibility; memberCount: number; isMember: boolean }>;
+  } | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [notificationAlerts, setNotificationAlerts] = useState<NotificationAlertItem[]>([]);
+  const [notificationAlerts, setNotificationAlerts] = useState<NotificationRecord[]>([]);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [storyModalState, setStoryModalState] = useState<{
+    open: boolean;
+    initialUserId?: string | null;
+    startWithCreate?: boolean;
+  }>({ open: false });
 
   const [serverModal, setServerModal] = useState<{
     mode: 'create_or_join' | 'settings';
@@ -212,11 +260,13 @@ export default function App() {
   const notifPrefsRef = useRef<NotificationPrefs>(notificationPrefs);
   const blockedIdsRef = useRef<string[]>(blockedUserIds);
   const activeCallRef = useRef<ActiveCallSession | null>(activeCall);
+  const hasUnsavedDraftRef = useRef(false);
 
   currentUserRef.current = currentUser;
   notifPrefsRef.current = notificationPrefs;
   blockedIdsRef.current = blockedUserIds;
   activeCallRef.current = activeCall;
+  hasUnsavedDraftRef.current = hasUnsavedChatDraft;
 
   const sendWs = useCallback((payload: Record<string, unknown>) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -259,11 +309,14 @@ export default function App() {
     []
   );
 
-  const nonChatSpaces = new Set(['home', 'hub', 'store', 'wallet', 'support', 'owner']);
+  const nonChatSpaces = useMemo(
+    () => new Set(['home', 'discover', 'edu_ai', 'download', 'hub', 'store', 'wallet', 'support', 'owner']),
+    []
+  );
 
   const activeServer = useMemo(
     () => (nonChatSpaces.has(activeSpace) ? undefined : servers.find((s) => s.id === activeSpace)),
-    [activeSpace, servers]
+    [activeSpace, servers, nonChatSpaces]
   );
 
   const activeServerChannels = useMemo(
@@ -313,11 +366,115 @@ export default function App() {
       return { type: 'channel' as const, id: activeChannel.id };
     }
     return null;
-  }, [activeSpace, activeDmThread, activeGroupDm, activeChannel]);
+  }, [activeSpace, activeDmThread, activeGroupDm, activeChannel, nonChatSpaces]);
 
   useEffect(() => {
     activeTargetIdRef.current = currentChatTarget?.id || null;
   }, [currentChatTarget]);
+
+  const safeNavigate = useCallback((action: () => void) => {
+    if (hasUnsavedDraftRef.current) {
+      setPendingNavAction(() => action);
+    } else {
+      action();
+    }
+  }, []);
+
+  // Android / browser hardware back button support
+  useEffect(() => {
+    const anyOverlayOpen =
+      profileModalOpen ||
+      Boolean(inspectedUser) ||
+      Boolean(serverModal) ||
+      Boolean(studioServer) ||
+      Boolean(channelModal) ||
+      Boolean(groupDmModal) ||
+      globalSearchOpen ||
+      notificationsOpen ||
+      aiDrawerOpen ||
+      mobileNavOpen ||
+      mobileMembersOpen ||
+      mobileMoreOpen ||
+      storyModalState.open ||
+      Boolean(reportTargetMsg);
+
+    if (anyOverlayOpen || activeSpace !== 'home') {
+      if (!window.history.state?.nexoraDepth) {
+        window.history.pushState({ nexoraDepth: true }, '');
+      }
+    }
+  }, [
+    profileModalOpen,
+    inspectedUser,
+    serverModal,
+    studioServer,
+    channelModal,
+    groupDmModal,
+    globalSearchOpen,
+    notificationsOpen,
+    aiDrawerOpen,
+    mobileNavOpen,
+    mobileMembersOpen,
+    mobileMoreOpen,
+    storyModalState.open,
+    reportTargetMsg,
+    activeSpace,
+  ]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (storyModalState.open) {
+        setStoryModalState({ open: false });
+      } else if (profileModalOpen) {
+        setProfileModalOpen(false);
+      } else if (inspectedUser) {
+        setInspectedUser(null);
+      } else if (globalSearchOpen) {
+        setGlobalSearchOpen(false);
+      } else if (notificationsOpen) {
+        setNotificationsOpen(false);
+      } else if (aiDrawerOpen) {
+        setAiDrawerOpen(false);
+      } else if (serverModal) {
+        setServerModal(null);
+      } else if (studioServer) {
+        setStudioServer(null);
+      } else if (channelModal) {
+        setChannelModal(null);
+      } else if (groupDmModal) {
+        setGroupDmModal(null);
+      } else if (reportTargetMsg) {
+        setReportTargetMsg(null);
+      } else if (mobileMoreOpen) {
+        setMobileMoreOpen(false);
+      } else if (mobileMembersOpen) {
+        setMobileMembersOpen(false);
+      } else if (mobileNavOpen) {
+        setMobileNavOpen(false);
+      } else if (activeSpace !== 'home') {
+        safeNavigate(() => setActiveSpace('home'));
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [
+    storyModalState.open,
+    profileModalOpen,
+    inspectedUser,
+    globalSearchOpen,
+    notificationsOpen,
+    aiDrawerOpen,
+    serverModal,
+    studioServer,
+    channelModal,
+    groupDmModal,
+    reportTargetMsg,
+    mobileMoreOpen,
+    mobileMembersOpen,
+    mobileNavOpen,
+    activeSpace,
+    safeNavigate,
+  ]);
 
   // Global Cmd+K / Ctrl+K shortcut for Global Search
   useEffect(() => {
@@ -330,6 +487,26 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // Backend authorized global search query
+  useEffect(() => {
+    if (!globalSearchOpen) return;
+    const q = globalSearchQuery.trim();
+    const author = globalSearchAuthor.trim();
+    if (!q && !author) {
+      setRemoteSearchResults(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setRemoteSearchLoading(true);
+      void api
+        .globalSearch({ q, author, scope: globalSearchScope })
+        .then((res) => setRemoteSearchResults(res))
+        .catch(() => {})
+        .finally(() => setRemoteSearchLoading(false));
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [globalSearchOpen, globalSearchQuery, globalSearchScope, globalSearchAuthor]);
 
   // Periodic typing indicator cleanup
   useEffect(() => {
@@ -411,6 +588,14 @@ export default function App() {
       setGroupDms(data.groupDms || []);
       setBlockedUserIds(data.blockedUserIds || []);
       setBookmarks(data.bookmarks || []);
+      if (data.privacySettings) setPrivacySettings(data.privacySettings);
+      setRanks(data.ranks || []);
+      setNotificationAlerts(data.notifications || []);
+      setEmergencyAlerts(data.emergencyAlerts || []);
+      setStories(data.stories || []);
+      setCustomEmojis(data.customEmojis || []);
+      setCustomStickers(data.customStickers || []);
+      setApkRelease(data.apkRelease || null);
       if (data.notificationPrefs) setNotificationPrefs(data.notificationPrefs);
       setUnreadCounts(data.unreadCounts || {});
       setVoiceOccupancy(data.voiceOccupancy || {});
@@ -703,27 +888,42 @@ export default function App() {
                 setNotificationAlerts((prev) => [
                   {
                     id: `al_${msg.id}`,
+                    userId: currentUserRef.current?.id || '',
                     title: sender,
                     body: preview,
-                    kind: 'message',
+                    kind: 'dm',
                     createdAt: msg.createdAt,
                     read: false,
                     linkSpace:
                       msg.targetType === 'channel' && event.serverId ? event.serverId : 'home',
+                    linkTargetId: msg.targetId,
                   },
-                  ...prev.slice(0, 49),
+                  ...prev.slice(0, 59),
                 ]);
-                pushToast(sender, preview, () => {
-                  if (msg.targetType === 'channel' && event.serverId) {
-                    setActiveSpace(event.serverId);
-                    setActiveChannelByServer((prev) => ({
-                      ...prev,
-                      [event.serverId!]: msg.targetId,
-                    }));
-                  } else {
-                    setActiveSpace('home');
-                    setActiveHomeTarget(msg.targetId);
+                if (
+                  prefs.browserPushEnabled &&
+                  typeof Notification !== 'undefined' &&
+                  Notification.permission === 'granted'
+                ) {
+                  try {
+                    new Notification(sender, { body: preview });
+                  } catch {
+                    // ignore
                   }
+                }
+                pushToast(sender, preview, () => {
+                  safeNavigate(() => {
+                    if (msg.targetType === 'channel' && event.serverId) {
+                      setActiveSpace(event.serverId);
+                      setActiveChannelByServer((prev) => ({
+                        ...prev,
+                        [event.serverId!]: msg.targetId,
+                      }));
+                    } else {
+                      setActiveSpace('home');
+                      setActiveHomeTarget(msg.targetId);
+                    }
+                  });
                 });
               }
             }
@@ -861,22 +1061,73 @@ export default function App() {
           signalingHandlerRef.current?.(event);
           break;
         }
+        case 'ranks:updated': {
+          setRanks(event.ranks);
+          break;
+        }
+        case 'emergency:alert': {
+          setEmergencyAlerts((prev) => [
+            event.alert,
+            ...prev.filter((a) => a.id !== event.alert.id),
+          ]);
+          if (notifPrefsRef.current.soundEnabled && !notifPrefsRef.current.dnd) {
+            playNotificationChime();
+          }
+          break;
+        }
+        case 'emergency:updated': {
+          setEmergencyAlerts((prev) =>
+            prev
+              .map((a) => (a.id === event.alert.id ? event.alert : a))
+              .filter((a) => a.active)
+          );
+          break;
+        }
+        case 'story:created': {
+          setStories((prev) => [
+            event.story,
+            ...prev.filter((s) => s.id !== event.story.id),
+          ]);
+          break;
+        }
+        case 'story:deleted': {
+          setStories((prev) => prev.filter((s) => s.id !== event.storyId));
+          break;
+        }
+        case 'custom_assets:updated': {
+          setCustomEmojis(event.customEmojis);
+          setCustomStickers(event.customStickers);
+          break;
+        }
         case 'notification:alert': {
+          const item: NotificationRecord = event.notification || {
+            id: `sys_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            userId: currentUserRef.current?.id || '',
+            title: event.title,
+            body: event.body,
+            kind: (event.kind as NotificationRecord['kind']) || 'system',
+            createdAt: new Date().toISOString(),
+            read: false,
+            linkSpace: event.linkSpace,
+          };
           setNotificationAlerts((prev) => [
-            {
-              id: `sys_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              title: event.title,
-              body: event.body,
-              kind: event.kind,
-              createdAt: new Date().toISOString(),
-              read: false,
-              linkSpace: event.linkSpace,
-            },
-            ...prev.slice(0, 49),
+            item,
+            ...prev.filter((a) => a.id !== item.id).slice(0, 59),
           ]);
           if (!notifPrefsRef.current.dnd) {
+            if (
+              notifPrefsRef.current.browserPushEnabled &&
+              typeof Notification !== 'undefined' &&
+              Notification.permission === 'granted'
+            ) {
+              try {
+                new Notification(event.title, { body: event.body });
+              } catch {
+                // ignore
+              }
+            }
             pushToast(event.title, event.body, () => {
-              if (event.linkSpace) setActiveSpace(event.linkSpace);
+              if (event.linkSpace) safeNavigate(() => setActiveSpace(event.linkSpace!));
             });
           }
           break;
@@ -912,7 +1163,7 @@ export default function App() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [currentUserId, pushToast, upsertMessage]);
+  }, [currentUserId, pushToast, upsertMessage, safeNavigate]);
 
   async function handleLogout() {
     if (joinedVoiceChannelId) {
@@ -938,30 +1189,40 @@ export default function App() {
     setGroupDms([]);
     setBlockedUserIds([]);
     setBookmarks([]);
+    setEmergencyAlerts([]);
+    setStories([]);
+    setNotificationAlerts([]);
     setMessagesByTarget({});
     setMessagesErrorByTarget({});
     setUnreadCounts({});
     setVoiceOccupancy({});
+    setHasUnsavedChatDraft(false);
     setActiveSpace('home');
     setActiveHomeTarget('friends');
     setProfileModalOpen(false);
   }
 
   function handleSelectServer(serverId: string) {
-    setActiveSpace(serverId);
-    setMobileNavOpen(false);
+    safeNavigate(() => {
+      setActiveSpace(serverId);
+      setMobileNavOpen(false);
+    });
   }
 
   function handleSelectChannel(serverId: string, channelId: string) {
-    setActiveSpace(serverId);
-    setActiveChannelByServer((prev) => ({ ...prev, [serverId]: channelId }));
-    setMobileNavOpen(false);
+    safeNavigate(() => {
+      setActiveSpace(serverId);
+      setActiveChannelByServer((prev) => ({ ...prev, [serverId]: channelId }));
+      setMobileNavOpen(false);
+    });
   }
 
   function handleSelectDm(threadId: string) {
-    setActiveSpace('home');
-    setActiveHomeTarget(threadId);
-    setMobileNavOpen(false);
+    safeNavigate(() => {
+      setActiveSpace('home');
+      setActiveHomeTarget(threadId);
+      setMobileNavOpen(false);
+    });
   }
 
   function startCall(
@@ -1042,6 +1303,14 @@ export default function App() {
 
   async function handleToggleSound(enabled: boolean) {
     const res = await api.updateNotificationPrefs({ soundEnabled: enabled });
+    setNotificationPrefs(res.notificationPrefs);
+  }
+
+  async function handleToggleBrowserPush(enabled: boolean) {
+    if (enabled && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      await Notification.requestPermission().catch(() => {});
+    }
+    const res = await api.updateNotificationPrefs({ browserPushEnabled: enabled });
     setNotificationPrefs(res.notificationPrefs);
   }
 
@@ -1433,10 +1702,50 @@ export default function App() {
         <div className="mt-auto pt-2 border-t border-white/10 w-full flex flex-col items-center gap-2">
           <button
             type="button"
-            onClick={() => {
-              setActiveSpace('hub');
-              setMobileNavOpen(false);
-            }}
+            onClick={() =>
+              safeNavigate(() => {
+                setActiveSpace('discover');
+                setMobileNavOpen(false);
+              })
+            }
+            title="Discover Communities"
+            aria-label="Discover Communities"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'discover'
+                ? 'rounded-xl bg-gradient-to-br from-[#06B6D4] to-[#6D5DF6] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-emerald-300 hover:text-white hover:border-emerald-400/50'
+            }`}
+          >
+            <Compass className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              safeNavigate(() => {
+                setActiveSpace('edu_ai');
+                setMobileNavOpen(false);
+              })
+            }
+            title="NEXORA Study AI Tutor"
+            aria-label="NEXORA Study AI Tutor"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'edu_ai'
+                ? 'rounded-xl bg-gradient-to-br from-[#6D5DF6] to-[#22D3EE] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-[#22D3EE] hover:text-white hover:border-[#22D3EE]/50'
+            }`}
+          >
+            <GraduationCap className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              safeNavigate(() => {
+                setActiveSpace('hub');
+                setMobileNavOpen(false);
+              })
+            }
             title="Community Hub (XP, Events & Marketplace)"
             aria-label="Community Hub"
             className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
@@ -1450,11 +1759,13 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => {
-              setStoreHighlightSku(null);
-              setActiveSpace('store');
-              setMobileNavOpen(false);
-            }}
+            onClick={() =>
+              safeNavigate(() => {
+                setStoreHighlightSku(null);
+                setActiveSpace('store');
+                setMobileNavOpen(false);
+              })
+            }
             title="NEXORA Premium Store"
             aria-label="NEXORA Premium Store"
             className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
@@ -1468,10 +1779,12 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => {
-              setActiveSpace('wallet');
-              setMobileNavOpen(false);
-            }}
+            onClick={() =>
+              safeNavigate(() => {
+                setActiveSpace('wallet');
+                setMobileNavOpen(false);
+              })
+            }
             title="Wallet & bKash Orders"
             aria-label="Wallet and bKash Orders"
             className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
@@ -1485,10 +1798,31 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => {
-              setActiveSpace('support');
-              setMobileNavOpen(false);
-            }}
+            onClick={() =>
+              safeNavigate(() => {
+                setActiveSpace('download');
+                setMobileNavOpen(false);
+              })
+            }
+            title="Download Android APK"
+            aria-label="Download Android APK"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'download'
+                ? 'rounded-xl bg-gradient-to-br from-[#3B82F6] to-[#06B6D4] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-zinc-300 hover:text-white hover:border-[#22D3EE]/50'
+            }`}
+          >
+            <Smartphone className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              safeNavigate(() => {
+                setActiveSpace('support');
+                setMobileNavOpen(false);
+              })
+            }
             title="Support Center"
             aria-label="Support Center"
             className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
@@ -1502,10 +1836,13 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => {
-              setActiveSpace('owner');
-              setMobileNavOpen(false);
-            }}
+            onClick={() =>
+              safeNavigate(() => {
+                setOwnerInitialTab(undefined);
+                setActiveSpace('owner');
+                setMobileNavOpen(false);
+              })
+            }
             title="Owner & Governance Console"
             aria-label="Owner Console"
             className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
@@ -1550,10 +1887,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setNotificationsOpen(true);
-                    setNotificationAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
-                  }}
+                  onClick={() => setNotificationsOpen(true)}
                   title="Notifications"
                   className="relative p-1.5 rounded-lg bg-[#111214] border border-white/[0.06] text-zinc-300 hover:text-white cursor-pointer"
                 >
@@ -1581,12 +1915,81 @@ export default function App() {
               </div>
 
               <div className="flex-1 overflow-y-auto p-2.5 space-y-4">
+                {/* 24h Profile Stories Strip */}
+                <div className="space-y-1.5">
+                  <div className="px-1.5 flex items-center justify-between text-[11px] font-semibold text-zinc-400">
+                    <span>24h Stories</span>
+                    <button
+                      type="button"
+                      onClick={() => setStoryModalState({ open: true, startWithCreate: true })}
+                      className="text-[#22D3EE] hover:underline cursor-pointer"
+                    >
+                      + Post
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1 px-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const myStories = stories.filter((s) => s.userId === currentUser.id);
+                        setStoryModalState({
+                          open: true,
+                          initialUserId: myStories.length > 0 ? currentUser.id : undefined,
+                          startWithCreate: myStories.length === 0,
+                        });
+                      }}
+                      title="Your Story"
+                      className="flex flex-col items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <Avatar
+                        src={currentUser.avatarUrl}
+                        username={currentUser.username}
+                        size="sm"
+                        hasStory={stories.some((s) => s.userId === currentUser.id)}
+                        hasUnviewedStory={stories.some((s) => s.userId === currentUser.id && !s.hasViewed)}
+                      />
+                      <span className="text-[10px] text-zinc-400 max-w-[44px] truncate">You</span>
+                    </button>
+                    {Array.from(new Set(stories.map((s) => s.userId)))
+                      .filter((uid) => uid !== currentUser.id)
+                      .map((uid) => {
+                        const u = usersMap.get(uid);
+                        if (!u) return null;
+                        const userStories = stories.filter((s) => s.userId === uid);
+                        return (
+                          <button
+                            key={uid}
+                            type="button"
+                            onClick={() =>
+                              setStoryModalState({ open: true, initialUserId: uid, startWithCreate: false })
+                            }
+                            title={`${u.username}'s Story`}
+                            className="flex flex-col items-center gap-1 shrink-0 cursor-pointer"
+                          >
+                            <Avatar
+                              src={u.avatarUrl}
+                              username={u.username}
+                              size="sm"
+                              hasStory
+                              hasUnviewedStory={userStories.some((s) => !s.hasViewed)}
+                            />
+                            <span className="text-[10px] text-zinc-300 max-w-[44px] truncate">
+                              {u.username}
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => {
-                    setActiveHomeTarget('friends');
-                    setMobileNavOpen(false);
-                  }}
+                  onClick={() =>
+                    safeNavigate(() => {
+                      setActiveHomeTarget('friends');
+                      setMobileNavOpen(false);
+                    })
+                  }
                   className={`w-full px-3 py-2 rounded-xl text-sm font-medium flex items-center justify-between transition-colors cursor-pointer ${
                     activeHomeTarget === 'friends'
                       ? 'bg-[#262830] text-white'
@@ -1715,6 +2118,11 @@ export default function App() {
                               status={peer.effectiveStatus}
                               showStatus
                               decoration={peer.avatarDecoration}
+                              hasStory={stories.some((s) => s.userId === peer.id)}
+                              hasUnviewedStory={stories.some((s) => s.userId === peer.id && !s.hasViewed)}
+                              onStoryClick={() =>
+                                setStoryModalState({ open: true, initialUserId: peer.id, startWithCreate: false })
+                              }
                             />
                             <NameText
                               username={peer.username}
@@ -2030,9 +2438,11 @@ export default function App() {
                   status={member.effectiveStatus}
                   showStatus
                   decoration={member.avatarDecoration}
+                  hasStory={stories.some((s) => s.userId === member.id)}
+                  hasUnviewedStory={stories.some((s) => s.userId === member.id && !s.hasViewed)}
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <NameText
                       username={member.username}
                       effect={member.nameEffect}
@@ -2041,6 +2451,7 @@ export default function App() {
                     {activeServer.ownerId === member.id && (
                       <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                     )}
+                    <RankBadges rankIds={member.rankIds} ranks={ranks} maxCount={1} />
                   </div>
                   {(member.customStatusText || member.bio) && (
                     <div className="text-[11px] text-zinc-400 truncate">
@@ -2109,12 +2520,66 @@ export default function App() {
         </div>
       )}
 
-      {/* Center Viewport */}
+      {/* Center Viewport Column (includes Emergency Alert Broadcasts) */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        <EmergencyAlertBanner
+          alerts={emergencyAlerts}
+          onAlertUpdated={(alertId) =>
+            setEmergencyAlerts((prev) => prev.filter((a) => a.id !== alertId))
+          }
+        />
+
+        {(activeSpace === 'discover' || activeSpace === 'edu_ai' || activeSpace === 'download') && (
+          <div className="lg:hidden h-[48px] shrink-0 px-3 flex items-center gap-2 border-b border-white/[0.06] bg-[#16171B]">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation"
+              className="min-w-[44px] min-h-[44px] -ml-1 flex items-center justify-center rounded-lg text-zinc-300 hover:bg-white/5 cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <span className="font-display font-bold text-sm text-white">
+              {activeSpace === 'discover'
+                ? 'Discover Communities'
+                : activeSpace === 'edu_ai'
+                ? 'NEXORA Study AI Tutor'
+                : 'Download Android APK'}
+            </span>
+          </div>
+        )}
+
       {activeSpace === 'owner' ? (
         <OwnerDashboard
           currentUser={currentUser}
           onUserUpdated={(u) => setCurrentUser(u)}
           onOpenMobileNav={() => setMobileNavOpen(true)}
+          ranks={ranks}
+          onRanksUpdated={(next) => setRanks(next)}
+          onApkUpdated={(apk) => setApkRelease(apk)}
+          onEmergencyChanged={() => {
+            void api.getEmergencyAlerts().then((res) => setEmergencyAlerts(res.alerts)).catch(() => {});
+          }}
+          initialTab={ownerInitialTab}
+        />
+      ) : activeSpace === 'discover' ? (
+        <DiscoverServersView
+          onJoinedServer={async (serverId) => {
+            await loadWorkspace();
+            setActiveSpace(serverId);
+          }}
+          onOpenServer={(serverId) => handleSelectServer(serverId)}
+        />
+      ) : activeSpace === 'edu_ai' ? (
+        <EduAiView />
+      ) : activeSpace === 'download' ? (
+        <DownloadAppView
+          apkRelease={apkRelease}
+          isVerifiedOwner={currentUser.isVerifiedOwner}
+          onOpenOwnerApkManager={() => {
+            setOwnerInitialTab('apk');
+            setActiveSpace('owner');
+          }}
         />
       ) : activeSpace === 'hub' ? (
         <CommunityHub
@@ -2153,7 +2618,19 @@ export default function App() {
           currentUser={currentUser}
           usersMap={usersMap}
           friendships={friendships}
+          blockedUserIds={blockedUserIds}
+          servers={servers}
+          ranks={ranks}
           onOpenMobileNav={() => setMobileNavOpen(true)}
+          onStartCall={(targetUser, mediaMode) => {
+            void api.openDm(targetUser.id).then((res) => {
+              setDmThreads((prev) =>
+                prev.some((t) => t.id === res.thread.id) ? prev : [...prev, res.thread]
+              );
+              startCall('dm', res.thread.id, targetUser.username, mediaMode);
+            });
+          }}
+          onBlockChanged={(ids) => setBlockedUserIds(ids)}
           onOpenDm={(thread, targetUser) => {
             setUsers((prev) =>
               prev.some((u) => u.id === targetUser.id) ? prev : [...prev, targetUser]
@@ -2278,6 +2755,22 @@ export default function App() {
             setReportTargetMsg(m);
             setReportReason('');
           }}
+          ranks={ranks}
+          stories={stories}
+          customEmojis={customEmojis}
+          customStickers={customStickers}
+          onOpenStory={(uid) =>
+            setStoryModalState({ open: true, initialUserId: uid, startWithCreate: false })
+          }
+          onCustomAssetsUpdated={(emojis, stickers) => {
+            setCustomEmojis(emojis);
+            setCustomStickers(stickers);
+          }}
+          onDraftChange={(hasDraft) => setHasUnsavedChatDraft(hasDraft)}
+          onAcceptServerRules={async (srvId) => {
+            const res = await api.acceptServerRules(srvId);
+            setServers((prev) => prev.map((s) => (s.id === srvId ? res.server : s)));
+          }}
         />
       ) : (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#1B1C21] space-y-4">
@@ -2296,6 +2789,7 @@ export default function App() {
           </button>
         </div>
       )}
+      </div>
 
       {/* Desktop Right Member List */}
       {activeServer && showMemberList && (
@@ -2394,13 +2888,46 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full rounded-t-2xl bg-[#18191D] border-t border-white/10 p-4 pb-6 grid grid-cols-2 gap-2.5"
+            className="w-full rounded-t-2xl bg-[#18191D] border-t border-white/10 p-4 pb-6 grid grid-cols-2 gap-2.5 max-h-[75vh] overflow-y-auto"
           >
             <button
               type="button"
               onClick={() => {
                 setMobileMoreOpen(false);
-                setActiveSpace('wallet');
+                safeNavigate(() => setActiveSpace('discover'));
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <Compass className="w-4 h-4 text-emerald-300" />
+              <span>Discover</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                safeNavigate(() => setActiveSpace('edu_ai'));
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <GraduationCap className="w-4 h-4 text-[#22D3EE]" />
+              <span>Study AI Tutor</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                safeNavigate(() => setActiveSpace('download'));
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <Smartphone className="w-4 h-4 text-[#22D3EE]" />
+              <span>Android APK</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                safeNavigate(() => setActiveSpace('wallet'));
               }}
               className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
             >
@@ -2411,7 +2938,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setMobileMoreOpen(false);
-                setActiveSpace('support');
+                safeNavigate(() => setActiveSpace('support'));
               }}
               className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
             >
@@ -2477,7 +3004,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setMobileMoreOpen(false);
-                setActiveSpace('owner');
+                safeNavigate(() => setActiveSpace('owner'));
               }}
               className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
             >
@@ -2531,12 +3058,12 @@ export default function App() {
       {/* Global Search Modal */}
       {globalSearchOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 flex items-start justify-center p-4 pt-16"
+          className="fixed inset-0 z-50 bg-black/75 flex items-start justify-center p-4 pt-12"
           onClick={() => setGlobalSearchOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl rounded-2xl bg-[#18191D] border border-white/10 shadow-2xl overflow-hidden"
+            className="w-full max-w-2xl rounded-2xl bg-[#18191D] border border-white/10 shadow-2xl overflow-hidden"
           >
             <div className="px-4 py-3 border-b border-white/[0.06] flex items-center gap-2.5">
               <Search className="w-4 h-4 text-zinc-400" />
@@ -2545,9 +3072,10 @@ export default function App() {
                 type="text"
                 value={globalSearchQuery}
                 onChange={(e) => setGlobalSearchQuery(e.target.value)}
-                placeholder="Search servers, channels, users, or loaded messages..."
+                placeholder="Search servers, channels, users, or authorized messages..."
                 className="flex-1 bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
               />
+              {remoteSearchLoading && <Loader2 className="w-4 h-4 animate-spin text-[#22D3EE]" />}
               <button
                 type="button"
                 onClick={() => setGlobalSearchOpen(false)}
@@ -2556,25 +3084,54 @@ export default function App() {
                 <X className="w-4 h-4" />
               </button>
             </div>
+            <div className="px-4 py-2 border-b border-white/[0.06] bg-[#141519] flex flex-wrap items-center gap-2 text-xs">
+              {(['all', 'channels', 'dms', 'users', 'servers'] as const).map((sc) => (
+                <button
+                  key={sc}
+                  type="button"
+                  onClick={() => setGlobalSearchScope(sc)}
+                  className={`px-2.5 py-1 rounded-lg capitalize cursor-pointer ${
+                    globalSearchScope === sc
+                      ? 'bg-[#6D5DF6] text-white'
+                      : 'bg-[#111214] text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {sc === 'dms' ? 'DMs' : sc}
+                </button>
+              ))}
+              <input
+                type="text"
+                value={globalSearchAuthor}
+                onChange={(e) => setGlobalSearchAuthor(e.target.value)}
+                placeholder="Filter by author..."
+                className="ml-auto w-36 px-2.5 py-1 rounded-lg bg-[#111214] border border-white/10 text-xs text-white"
+              />
+            </div>
             <div className="max-h-96 overflow-y-auto p-3 space-y-3">
-              {!globalSearchQuery.trim() ? (
+              {!globalSearchQuery.trim() && !globalSearchAuthor.trim() ? (
                 <p className="text-xs text-zinc-500 text-center py-6">
-                  Start typing to jump across servers, channels, members, or messages.
+                  Search across all authorized servers, channels, members, and your direct messages. Private servers and non-member chats remain strictly protected.
                 </p>
               ) : (
                 <>
-                  {globalSearchResults.servers.map((s) => (
+                  {(remoteSearchResults?.servers || globalSearchResults.servers).map((s) => (
                     <button
                       key={s.id}
                       type="button"
                       onClick={() => {
-                        handleSelectServer(s.id);
+                        if ('isMember' in s && !s.isMember) {
+                          setActiveSpace('discover');
+                        } else {
+                          handleSelectServer(s.id);
+                        }
                         setGlobalSearchOpen(false);
                       }}
                       className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.05] flex items-center justify-between text-xs text-white cursor-pointer"
                     >
                       <span>Server · {s.name}</span>
-                      <span className="text-zinc-500">{s.memberIds.length} members</span>
+                      <span className="text-zinc-500 font-mono-tabular">
+                        {'memberCount' in s ? s.memberCount : s.memberIds.length} members
+                      </span>
                     </button>
                   ))}
                   {globalSearchResults.channels.map(({ channel, server }) => (
@@ -2591,7 +3148,7 @@ export default function App() {
                       <span className="text-zinc-500">{server?.name}</span>
                     </button>
                   ))}
-                  {globalSearchResults.users.map((u) => (
+                  {(remoteSearchResults?.users || globalSearchResults.users).map((u) => (
                     <button
                       key={u.id}
                       type="button"
@@ -2606,20 +3163,48 @@ export default function App() {
                       <span className="text-zinc-500 ml-auto">{u.nexoraId}</span>
                     </button>
                   ))}
-                  {globalSearchResults.messages.map((m) => (
-                    <div
-                      key={m.id}
-                      className="px-3 py-2 rounded-xl bg-[#111214] border border-white/[0.05] text-xs"
+                  {(
+                    (remoteSearchResults?.messages || globalSearchResults.messages) as Array<
+                      MessageRecord & { authorUsername?: string; contextLabel?: string; serverId?: string }
                     >
-                      <div className="text-zinc-400">
-                        {usersMap.get(m.authorId)?.username || 'Member'}
-                      </div>
-                      <div className="text-zinc-200 truncate">{m.content}</div>
-                    </div>
-                  ))}
-                  {globalSearchResults.servers.length === 0 &&
+                  ).map((m) => {
+                    const resolvedServerId =
+                      m.serverId ||
+                      (m.targetType === 'channel'
+                        ? channels.find((c) => c.id === m.targetId)?.serverId
+                        : undefined);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          if (m.targetType === 'channel' && resolvedServerId) {
+                            handleSelectChannel(resolvedServerId, m.targetId);
+                          } else {
+                            handleSelectDm(m.targetId);
+                          }
+                          setGlobalSearchOpen(false);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-xl bg-[#111214] border border-white/[0.05] hover:border-[#6D5DF6]/40 text-xs cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between text-zinc-400">
+                          <span className="font-semibold text-zinc-200">
+                            {m.authorUsername || usersMap.get(m.authorId)?.username || 'Member'}
+                          </span>
+                          {m.contextLabel && (
+                            <span className="text-[11px] text-[#22D3EE]">{m.contextLabel}</span>
+                          )}
+                        </div>
+                        <div className="text-zinc-300 truncate mt-0.5">{m.content}</div>
+                      </button>
+                    );
+                  })}
+                  {(remoteSearchResults?.servers.length || 0) === 0 &&
+                    globalSearchResults.servers.length === 0 &&
                     globalSearchResults.channels.length === 0 &&
+                    (remoteSearchResults?.users.length || 0) === 0 &&
                     globalSearchResults.users.length === 0 &&
+                    (remoteSearchResults?.messages.length || 0) === 0 &&
                     globalSearchResults.messages.length === 0 && (
                       <p className="text-xs text-zinc-500 text-center py-6">No matches found.</p>
                     )}
@@ -2644,6 +3229,9 @@ export default function App() {
               <div className="flex items-center gap-2 font-display font-bold text-sm text-white">
                 <Bell className="w-4 h-4 text-[#6D5DF6]" />
                 <span>Notifications</span>
+                {unreadAlertsCount > 0 && (
+                  <span className="text-xs font-mono-tabular text-[#22D3EE]">({unreadAlertsCount})</span>
+                )}
               </div>
               <button
                 type="button"
@@ -2653,26 +3241,63 @@ export default function App() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="px-4 py-3 border-b border-white/[0.06] flex items-center justify-between gap-2 text-xs">
+            <div className="px-4 py-3 border-b border-white/[0.06] flex flex-wrap items-center gap-2 text-xs">
               <button
                 type="button"
                 onClick={() => void handleToggleDnd()}
-                className={`px-3 py-1.5 rounded-lg border cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg border cursor-pointer ${
                   notificationPrefs.dnd
                     ? 'bg-rose-500/20 border-rose-500/30 text-rose-200'
                     : 'bg-[#111214] border-white/10 text-zinc-300'
                 }`}
               >
-                {notificationPrefs.dnd ? 'Do Not Disturb: ON' : 'Do Not Disturb: OFF'}
+                {notificationPrefs.dnd ? 'DND: ON' : 'DND: OFF'}
               </button>
               <button
                 type="button"
                 onClick={() => void handleToggleSound(!notificationPrefs.soundEnabled)}
-                className="px-3 py-1.5 rounded-lg bg-[#111214] border border-white/10 text-zinc-300 cursor-pointer"
+                className="px-2.5 py-1.5 rounded-lg bg-[#111214] border border-white/10 text-zinc-300 cursor-pointer"
               >
                 Sound: {notificationPrefs.soundEnabled ? 'ON' : 'OFF'}
               </button>
+              <button
+                type="button"
+                onClick={() => void handleToggleBrowserPush(!notificationPrefs.browserPushEnabled)}
+                className={`px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                  notificationPrefs.browserPushEnabled
+                    ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                    : 'bg-[#111214] border-white/10 text-zinc-300'
+                }`}
+              >
+                Push: {notificationPrefs.browserPushEnabled ? 'ON' : 'OFF'}
+              </button>
             </div>
+            {notificationAlerts.length > 0 && (
+              <div className="px-4 py-2 border-b border-white/[0.06] flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotificationAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
+                    void api.markAllNotificationsRead().catch(() => {});
+                  }}
+                  className="text-[#22D3EE] hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Mark all read</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotificationAlerts([]);
+                    void api.clearNotifications().catch(() => {});
+                  }}
+                  className="text-zinc-400 hover:text-rose-400 flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear all</span>
+                </button>
+              </div>
+            )}
             <div className="flex-1 overflow-y-auto p-3 space-y-2">
               {notificationAlerts.length === 0 ? (
                 <p className="text-xs text-zinc-500 text-center py-10">
@@ -2684,12 +3309,29 @@ export default function App() {
                     key={al.id}
                     type="button"
                     onClick={() => {
-                      if (al.linkSpace) setActiveSpace(al.linkSpace);
+                      if (!al.read) {
+                        setNotificationAlerts((prev) =>
+                          prev.map((x) => (x.id === al.id ? { ...x, read: true } : x))
+                        );
+                        if (!al.id.startsWith('al_') && !al.id.startsWith('sys_')) {
+                          void api.markNotificationRead(al.id).catch(() => {});
+                        }
+                      }
+                      if (al.linkSpace) {
+                        safeNavigate(() => setActiveSpace(al.linkSpace!));
+                      }
                       setNotificationsOpen(false);
                     }}
-                    className="w-full text-left p-3 rounded-xl bg-[#111214] border border-white/[0.06] hover:border-[#6D5DF6]/40 space-y-1 cursor-pointer"
+                    className={`w-full text-left p-3 rounded-xl border space-y-1 cursor-pointer ${
+                      al.read
+                        ? 'bg-[#111214]/70 border-white/[0.04] opacity-75'
+                        : 'bg-[#111214] border-[#6D5DF6]/40'
+                    }`}
                   >
-                    <div className="text-xs font-semibold text-white">{al.title}</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-white truncate">{al.title}</span>
+                      {!al.read && <span className="w-2 h-2 rounded-full bg-[#22D3EE] shrink-0" />}
+                    </div>
                     <div className="text-xs text-zinc-400 line-clamp-2">{al.body}</div>
                   </button>
                 ))
@@ -2842,7 +3484,18 @@ export default function App() {
         <ProfileSettingsModal
           user={currentUser}
           soundEnabled={notificationPrefs.soundEnabled}
+          browserPushEnabled={Boolean(notificationPrefs.browserPushEnabled)}
+          privacySettings={privacySettings}
           onToggleSound={(enabled) => void handleToggleSound(enabled)}
+          onToggleBrowserPush={(enabled) => void handleToggleBrowserPush(enabled)}
+          onPrivacyUpdated={(settings, u) => {
+            setPrivacySettings(settings);
+            setCurrentUser(u);
+          }}
+          onOpenCreateStory={() => {
+            setProfileModalOpen(false);
+            setStoryModalState({ open: true, startWithCreate: true });
+          }}
           onUpdated={(u) => setCurrentUser(u)}
           onOpenStore={(sku) => {
             setStoreHighlightSku(sku || null);
@@ -2861,6 +3514,21 @@ export default function App() {
           currentUser={currentUser}
           isServerOwner={activeServer?.ownerId === inspectedUser.id}
           isBlocked={blockedUserIds.includes(inspectedUser.id)}
+          ranks={ranks}
+          stories={stories}
+          onOpenStory={(uid) => {
+            setInspectedUser(null);
+            setStoryModalState({ open: true, initialUserId: uid, startWithCreate: false });
+          }}
+          onStartCall={(targetUser, mediaMode) => {
+            setInspectedUser(null);
+            void api.openDm(targetUser.id).then((res) => {
+              setDmThreads((prev) =>
+                prev.some((t) => t.id === res.thread.id) ? prev : [...prev, res.thread]
+              );
+              startCall('dm', res.thread.id, targetUser.username, mediaMode);
+            });
+          }}
           friendship={friendships.find(
             (f) =>
               (f.requesterId === currentUser.id && f.recipientId === inspectedUser.id) ||
@@ -2892,6 +3560,59 @@ export default function App() {
           }}
           onBlockToggle={handleBlockToggle}
         />
+      )}
+
+      {/* 24h Profile Stories Viewer & Creator */}
+      <StoryViewerModal
+        isOpen={storyModalState.open}
+        initialUserId={storyModalState.initialUserId}
+        startWithCreate={storyModalState.startWithCreate}
+        currentUser={currentUser}
+        stories={stories}
+        usersMap={usersMap}
+        onClose={() => setStoryModalState({ open: false })}
+        onStoryCreated={(st) =>
+          setStories((prev) => [st, ...prev.filter((s) => s.id !== st.id)])
+        }
+        onStoryViewed={(st) =>
+          setStories((prev) => prev.map((s) => (s.id === st.id ? st : s)))
+        }
+        onStoryDeleted={(sid) =>
+          setStories((prev) => prev.filter((s) => s.id !== sid))
+        }
+      />
+
+      {/* Unsaved Chat Draft Guard Modal */}
+      {pendingNavAction && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-[#18191D] border border-white/10 p-5 space-y-4">
+            <h3 className="font-display font-bold text-base text-white">Discard unsent message?</h3>
+            <p className="text-xs text-zinc-400">
+              You have an unsent draft in the message box. Leaving this chat will clear your draft.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingNavAction(null)}
+                className="px-3.5 py-2 rounded-xl bg-white/5 text-xs text-zinc-200 cursor-pointer"
+              >
+                Stay Here
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = pendingNavAction;
+                  setPendingNavAction(null);
+                  setHasUnsavedChatDraft(false);
+                  fn();
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white cursor-pointer"
+              >
+                Discard Draft
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Report Message Modal */}

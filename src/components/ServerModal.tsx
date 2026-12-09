@@ -17,9 +17,18 @@ import type {
   ChannelRecord,
   OwnerServerSummary,
   PublicUser,
+  ServerCategory,
   ServerRecord,
   ServerVisibility,
 } from '../types';
+
+const SERVER_CATEGORIES: ServerCategory[] = [
+  'Community',
+  'Gaming',
+  'Education',
+  'Technology',
+  'Art & Design',
+];
 
 interface ServerModalProps {
   mode: 'create_or_join' | 'settings';
@@ -44,6 +53,8 @@ export function ServerModal({
 }: ServerModalProps) {
   const [tab, setTab] = useState<'create' | 'join' | 'explore'>('create');
   const [name, setName] = useState(server?.name || '');
+  const [category, setCategory] = useState<ServerCategory>(server?.category || 'Community');
+  const [description, setDescription] = useState(server?.description || '');
   const [visibility, setVisibility] = useState<ServerVisibility>(
     server?.visibility || 'private'
   );
@@ -107,6 +118,8 @@ export function ServerModal({
         iconUrl: pendingUploadUrl,
         iconColor,
         visibility,
+        category,
+        description: description.trim() || undefined,
         template,
       });
       onServerCreated(res.server, res.channels);
@@ -167,6 +180,8 @@ export function ServerModal({
       const res = await api.updateServer(server.id, {
         name,
         visibility,
+        category,
+        description: description.trim(),
         iconColor,
         iconUrl: pendingUploadUrl ?? (iconPreview === null ? null : server.iconUrl),
       });
@@ -461,6 +476,42 @@ export function ServerModal({
                   placeholder="Design Collective"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#6D5DF6] disabled:opacity-60"
                 />
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label htmlFor="srv-cat" className="block text-xs font-medium text-zinc-300">
+                    Category
+                  </label>
+                  <select
+                    id="srv-cat"
+                    disabled={mode === 'settings' && !isOwner}
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as ServerCategory)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs text-white disabled:opacity-60"
+                  >
+                    {SERVER_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="srv-desc" className="block text-xs font-medium text-zinc-300">
+                    Short Description
+                  </label>
+                  <input
+                    id="srv-desc"
+                    type="text"
+                    maxLength={140}
+                    disabled={mode === 'settings' && !isOwner}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="What is this community about?"
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs text-white placeholder:text-zinc-500 disabled:opacity-60"
+                  />
+                </div>
               </div>
 
               {/* Server Visibility */}

@@ -16,6 +16,7 @@ export const STORE_CATEGORIES: { id: StoreCategoryId; label: string; description
   { id: 'sticker_packs', label: 'Sticker Packs', description: 'Expressive oversized chat stickers' },
   { id: 'server_decorations', label: 'Server Decorations', description: 'Atmospheric accents for owned servers' },
   { id: 'server_icons', label: 'Server Icons', description: 'Original NEXORA emblem packs for servers' },
+  { id: 'ranks', label: 'Profile Ranks', description: 'Exclusive identity ranks displayed on your profile' },
 ];
 
 export const LEGACY_PREMIUM_CATALOG: PremiumCatalogItem[] = [
@@ -461,6 +462,39 @@ export const DEFAULT_STORE_PRODUCTS: StoreProductRecord[] = [
     animated: false,
     previewType: 'server',
     previewValue: 'obsidian_emblem',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  // Purchasable Identity Ranks
+  {
+    id: 'prod_rank_premium',
+    category: 'ranks',
+    title: 'PREMIUM Identity Rank (30 Days)',
+    description: 'Stand out across servers & chats with a glowing PREMIUM identity rank.',
+    priceBdt: 299,
+    isFree: false,
+    isLimited: false,
+    stock: null,
+    active: true,
+    animated: true,
+    previewType: 'rank',
+    previewValue: 'rank_premium',
+    grantRankId: 'rank_premium',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'prod_rank_early',
+    category: 'ranks',
+    title: 'EARLY SUPPORTER Rank (Lifetime)',
+    description: 'Display the commemorative Early Supporter rank beside your username.',
+    priceBdt: 450,
+    isFree: false,
+    isLimited: true,
+    stock: 200,
+    active: true,
+    animated: false,
+    previewType: 'rank',
+    previewValue: 'rank_early',
+    grantRankId: 'rank_early',
     createdAt: '2026-01-01T00:00:00.000Z',
   },
 ];

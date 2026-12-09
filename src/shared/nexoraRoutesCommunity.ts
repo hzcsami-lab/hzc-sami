@@ -14,6 +14,7 @@ import type {
   PurchaseRecord,
   RefundRequestRecord,
   ServerBoostRecord,
+  ServerCategory,
   ServerPermissionFlag,
   ServerRecord,
   ServerRoleRecord,
@@ -46,10 +47,12 @@ import {
   type DatabaseSchema,
   type StoredUser,
 } from './nexoraCore.ts';
+import { applyProductBenefitsToUser } from './nexoraRoutesExtended.ts';
 import {
   appendAuditLog,
   appendSecurityLog,
   authenticateRequest,
+  createUserNotification,
   generateInviteCode,
   GLOBAL_RATE_LIMITER,
   grantXpServerSide,
@@ -89,49 +92,7 @@ function grantStoreProductToUser(
   product: StoreProductRecord,
   adapter: NexoraRuntimeAdapter
 ): void {
-  if (!Array.isArray(user.ownedStoreItemIds)) user.ownedStoreItemIds = [];
-  if (!user.ownedStoreItemIds.includes(product.id)) {
-    user.ownedStoreItemIds.push(product.id);
-  }
-  if (product.grantFeature && !user.entitlements.includes(product.grantFeature)) {
-    user.entitlements.push(product.grantFeature);
-  }
-  if (product.category === 'nitro_plans' && product.nitroPlan) {
-    const days = product.nitroPlan === 'yearly' ? 365 : 30;
-    const baseMs =
-      user.nitroExpiresAt && new Date(user.nitroExpiresAt).getTime() > Date.now()
-        ? new Date(user.nitroExpiresAt).getTime()
-        : Date.now();
-    user.nitroTier = product.nitroPlan;
-    user.nitroExpiresAt = new Date(baseMs + days * 24 * 60 * 60 * 1000).toISOString();
-    ALL_PREMIUM_FEATURES.forEach((f) => {
-      if (!user.entitlements.includes(f)) user.entitlements.push(f);
-    });
-    if (product.nitroPlan === 'yearly') {
-      user.boostCredits = (user.boostCredits || 0) + 2;
-      if (!user.ownedStoreItemIds.includes('prod_anim_frame_aurora')) {
-        user.ownedStoreItemIds.push('prod_anim_frame_aurora');
-      }
-    }
-  }
-  if (product.category === 'boost_packs' && product.boostPackAmount) {
-    user.boostCredits = (user.boostCredits || 0) + product.boostPackAmount;
-  }
-  if (product.category === 'emoji_packs' && !user.equippedItems.emojiPackIds.includes(product.id)) {
-    user.equippedItems.emojiPackIds.push(product.id);
-  }
-  if (product.category === 'sticker_packs' && !user.equippedItems.stickerPackIds.includes(product.id)) {
-    user.equippedItems.stickerPackIds.push(product.id);
-  }
-  if (product.category === 'custom_badges' && !user.badges.includes(product.previewValue)) {
-    user.badges.push(product.previewValue);
-  }
-  if (product.isLimited && typeof product.stock === 'number' && product.stock > 0) {
-    product.stock -= 1;
-  }
-  evaluateUserAchievements(db, user);
-  const onlineIds = adapter.getOnlineUserIds();
-  adapter.broadcastToAll({ type: 'user:updated', user: toPublicUser(db, user, onlineIds) });
+  applyProductBenefitsToUser(db, user, product, adapter);
 }
 
 function cryptoRandomInt(maxExclusive: number): number {
@@ -152,6 +113,10 @@ export async function handleCommunityRoutes(
   const { method, pathname, query } = req;
   const db = adapter.getDb();
   const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+
+  if (pathname === '/api/apk/latest' || pathname.startsWith('/api/auth/password-reset/')) {
+    return null;
+  }
 
   const auth = await authenticateRequest(req, adapter);
   if (!auth) {
@@ -402,8 +367,10 @@ export async function handleCommunityRoutes(
     return jsonRes(200, {
       catalog: LEGACY_PREMIUM_CATALOG,
       products: db.storeProducts.filter((p) => p.active || isOwner),
+      ranks: db.ranks,
       stripeConfigured: Boolean((adapter.getEnv('STRIPE_SECRET_KEY') || '').trim()),
       bkashNumber: BKASH_PERSONAL_NUMBER,
+      balanceBdt: currentUser.balanceBdt || 0,
       entitlements: computeEffectiveEntitlements(db, currentUser),
       isVerifiedOwner: isOwner,
       purchases,
@@ -615,7 +582,8 @@ export async function handleCommunityRoutes(
     if (!/^[A-Z0-9]{8,14}$/.test(trxId)) {
       return jsonRes(400, { error: 'Enter a valid bKash Transaction ID (TrxID, 8–14 alphanumeric characters).' });
     }
-    if (db.bkashOrders.some((o) => o.trxId === trxId && o.status !== 'REJECTED')) {
+    if (db.bkashOrders.some((o) => o.trxId === trxId && o.status !== 'REJECTED') ||
+        db.balanceDeposits.some((d) => d.trxId === trxId && d.status !== 'REJECTED')) {
       return jsonRes(409, { error: 'This bKash Transaction ID has already been submitted.' });
     }
 
@@ -627,6 +595,11 @@ export async function handleCommunityRoutes(
       if (!mkt) return jsonRes(404, { error: 'Marketplace item not found.' });
       itemTitle = mkt.title;
       amountBdt = mkt.priceBdt;
+    } else if (itemType === 'rank') {
+      const rank = db.ranks.find((r) => r.id === itemId && r.active && r.purchasable);
+      if (!rank) return jsonRes(404, { error: 'Purchasable rank not found.' });
+      itemTitle = `${rank.name} Rank`;
+      amountBdt = rank.priceBdt;
     } else {
       const prod = db.storeProducts.find((p) => p.id === itemId && p.active);
       if (!prod) return jsonRes(404, { error: 'Store product not found.' });
@@ -662,7 +635,7 @@ export async function handleCommunityRoutes(
     db.walletTransactions.unshift({
       id: newId('wtx'),
       userId: currentUser.id,
-      kind: itemType === 'nitro' ? 'nitro' : itemType === 'server_boost' ? 'boost' : 'purchase',
+      kind: itemType === 'nitro' ? 'nitro' : itemType === 'server_boost' ? 'boost' : itemType === 'rank' ? 'rank' : 'purchase',
       title: `bKash: ${itemTitle}`,
       amountBdt,
       reference: `${orderRef} · TrxID ${trxId}`,
@@ -677,7 +650,11 @@ export async function handleCommunityRoutes(
   if (pathname === '/api/wallet' && method === 'GET') {
     return jsonRes(200, {
       bkashNumber: BKASH_PERSONAL_NUMBER,
+      balanceBdt: currentUser.balanceBdt || 0,
+      totalCreditedBdt: currentUser.totalCreditedBdt || 0,
+      totalSpentBdt: currentUser.totalSpentBdt || 0,
       orders: db.bkashOrders.filter((o) => o.userId === currentUser.id),
+      deposits: db.balanceDeposits.filter((d) => d.userId === currentUser.id),
       transactions: db.walletTransactions.filter((t) => t.userId === currentUser.id),
       refunds: db.refundRequests.filter((r) => r.userId === currentUser.id),
       nitroTier: isOwner ? 'yearly' : isNitroActive(currentUser) ? currentUser.nitroTier : 'none',
@@ -744,6 +721,11 @@ export async function handleCommunityRoutes(
       if (!buyer.ownedStoreItemIds.includes(order.itemId)) {
         buyer.ownedStoreItemIds.push(order.itemId);
       }
+    } else if (order.itemType === 'rank') {
+      const prod = db.storeProducts.find((p) => p.grantRankId === order.itemId || p.id === order.itemId);
+      if (prod) {
+        grantStoreProductToUser(db, buyer, prod, adapter);
+      }
     } else {
       const prod = db.storeProducts.find((p) => p.id === order.itemId);
       if (prod) grantStoreProductToUser(db, buyer, prod, adapter);
@@ -752,6 +734,12 @@ export async function handleCommunityRoutes(
     const wtx = db.walletTransactions.find((t) => t.userId === buyer.id && t.reference.includes(order.orderRef));
     if (wtx) wtx.status = 'COMPLETED';
 
+    createUserNotification(db, adapter, [buyer.id], {
+      kind: 'payment',
+      title: 'bKash Payment Approved',
+      body: `Your payment (${order.orderRef}) for ${order.itemTitle} has been approved!`,
+      linkSpace: 'store',
+    });
     appendAuditLog(
       db,
       currentUser,
@@ -762,13 +750,6 @@ export async function handleCommunityRoutes(
       `Approved TrxID ${order.trxId} for ${order.itemTitle} (৳${order.amountBdt})`
     );
     await adapter.saveDb(db);
-    adapter.broadcastToUsers([buyer.id], {
-      type: 'notification:alert',
-      title: 'bKash Payment Approved',
-      body: `Your payment (${order.orderRef}) for ${order.itemTitle} has been approved!`,
-      kind: 'payment',
-      linkSpace: 'store',
-    });
     return jsonRes(200, { order });
   }
 
@@ -786,15 +767,14 @@ export async function handleCommunityRoutes(
     const wtx = db.walletTransactions.find((t) => t.userId === order.userId && t.reference.includes(order.orderRef));
     if (wtx) wtx.status = 'REJECTED';
 
-    appendAuditLog(db, currentUser, 'payment.bkash_rejected', 'payment', order.id, order.orderRef, reason);
-    await adapter.saveDb(db);
-    adapter.broadcastToUsers([order.userId], {
-      type: 'notification:alert',
+    createUserNotification(db, adapter, [order.userId], {
+      kind: 'payment',
       title: 'bKash Payment Update',
       body: `Order ${order.orderRef} was rejected: ${reason}`,
-      kind: 'payment',
       linkSpace: 'wallet',
     });
+    appendAuditLog(db, currentUser, 'payment.bkash_rejected', 'payment', order.id, order.orderRef, reason);
+    await adapter.saveDb(db);
     return jsonRes(200, { order });
   }
 
@@ -1335,6 +1315,10 @@ export async function handleCommunityRoutes(
       : SERVER_COLOR_LIST[db.servers.length % SERVER_COLOR_LIST.length];
     const iconUrl = sanitizeHttpUrl(typeof body.iconUrl === 'string' ? body.iconUrl : null, true);
     const now = new Date().toISOString();
+    const category = ['Gaming', 'Education', 'Technology', 'Art & Design', 'Community'].includes(String(body.category))
+      ? (body.category as ServerCategory)
+      : 'Community';
+    const description = String(body.description || '').trim().slice(0, 240);
     const server: ServerRecord = {
       id: newId('srv'),
       name,
@@ -1343,7 +1327,12 @@ export async function handleCommunityRoutes(
       iconColor,
       themeAccent: '#6D5DF6',
       slug: null,
+      category,
+      description: description || `Community space for ${name}.`,
       welcomeMessage: `Welcome to ${name}! Say hello in #general.`,
+      rules: Array.isArray(body.rules) ? body.rules.map((r) => String(r).trim()).filter(Boolean).slice(0, 12) : [],
+      requireRulesAcceptance: Boolean(body.requireRulesAcceptance),
+      acceptedRulesUserIds: [currentUser.id],
       ownerId: currentUser.id,
       visibility,
       status: 'active',
@@ -1450,12 +1439,26 @@ export async function handleCommunityRoutes(
 
   if (pathname === '/api/servers/join' && method === 'POST') {
     const code = String(body.inviteCode || '').trim().toUpperCase();
-    const srv = db.servers.find((s) => s.inviteCode.toUpperCase() === code || (s.slug && s.slug.toUpperCase() === code));
+    let srv = db.servers.find((s) => s.inviteCode.toUpperCase() === code || (s.slug && s.slug.toUpperCase() === code));
+    let matchedInvite = null as (typeof db.serverInvites)[number] | null;
+    if (!srv) {
+      matchedInvite = db.serverInvites.find((inv) => inv.code.toUpperCase() === code) || null;
+      if (matchedInvite) {
+        if (matchedInvite.expiresAt && new Date(matchedInvite.expiresAt).getTime() <= Date.now()) {
+          return jsonRes(410, { error: 'This invite link has expired.' });
+        }
+        if (matchedInvite.maxUses !== null && matchedInvite.uses >= matchedInvite.maxUses) {
+          return jsonRes(410, { error: 'This invite link has reached its maximum uses.' });
+        }
+        srv = db.servers.find((s) => s.id === matchedInvite!.serverId);
+      }
+    }
     if (!srv) return jsonRes(404, { error: 'Invalid invite code or slug.' });
     if (srv.status !== 'active') return jsonRes(403, { error: `This server is currently ${srv.status}.` });
     if (srv.bannedIds?.includes(currentUser.id)) return jsonRes(403, { error: 'You are banned from this server.' });
     const alreadyMember = srv.memberIds.includes(currentUser.id);
     if (!alreadyMember) {
+      if (matchedInvite) matchedInvite.uses += 1;
       srv.memberIds.push(currentUser.id);
       currentUser.stats.serversJoined = db.servers.filter((s) => s.memberIds.includes(currentUser.id)).length;
       await adapter.saveDb(db);
@@ -1576,7 +1579,11 @@ export async function handleCommunityRoutes(
   }
 
   const srvSingleMatch = pathname.match(/^\/api\/servers\/([^/]+)$/);
-  if (srvSingleMatch) {
+  if (
+    srvSingleMatch &&
+    (method === 'PATCH' || method === 'DELETE') &&
+    !['discover', 'public', 'join'].includes(srvSingleMatch[1])
+  ) {
     const srv = db.servers.find((s) => s.id === srvSingleMatch[1]);
     if (!srv) return jsonRes(404, { error: 'Server not found.' });
     if (srv.ownerId !== currentUser.id) return jsonRes(403, { error: 'Only the server owner can modify this server.' });
@@ -1596,6 +1603,19 @@ export async function handleCommunityRoutes(
       if (typeof body.iconColor === 'string') srv.iconColor = body.iconColor.slice(0, 16);
       if (typeof body.themeAccent === 'string') srv.themeAccent = body.themeAccent.slice(0, 16);
       if (typeof body.welcomeMessage === 'string') srv.welcomeMessage = body.welcomeMessage.trim().slice(0, 300);
+      if (typeof body.description === 'string') srv.description = body.description.trim().slice(0, 240);
+      if (
+        typeof body.category === 'string' &&
+        ['Gaming', 'Education', 'Technology', 'Art & Design', 'Community'].includes(body.category)
+      ) {
+        srv.category = body.category as ServerCategory;
+      }
+      if (Array.isArray(body.rules)) {
+        srv.rules = body.rules.map((r) => String(r).trim()).filter(Boolean).slice(0, 12);
+      }
+      if (typeof body.requireRulesAcceptance === 'boolean') {
+        srv.requireRulesAcceptance = body.requireRulesAcceptance;
+      }
       if (body.slug !== undefined) {
         if (!body.slug) {
           srv.slug = null;
@@ -1868,7 +1888,7 @@ export async function handleCommunityRoutes(
   }
 
   const chSingleMatch = pathname.match(/^\/api\/channels\/([^/]+)$/);
-  if (chSingleMatch) {
+  if (chSingleMatch && (method === 'PATCH' || method === 'DELETE')) {
     const chn = db.channels.find((c) => c.id === chSingleMatch[1]);
     if (!chn) return jsonRes(404, { error: 'Channel not found.' });
     const srv = db.servers.find((s) => s.id === chn.serverId);

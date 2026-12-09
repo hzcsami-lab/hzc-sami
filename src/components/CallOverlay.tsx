@@ -76,7 +76,11 @@ function RemoteVideoTile({
     }
   }, [peer.stream, audioOutputId]);
 
-  const hasVideoTrack = Boolean(peer.stream && peer.stream.getVideoTracks().some((t) => t.enabled));
+  const hasVideoTrack = Boolean(
+    peer.cameraOn &&
+      peer.stream &&
+      peer.stream.getVideoTracks().some((t) => t.readyState === 'live' && t.enabled)
+  );
 
   return (
     <div className="relative rounded-2xl bg-[#141519] border border-white/10 overflow-hidden aspect-video flex flex-col items-center justify-center p-4">
@@ -149,6 +153,9 @@ export function CallOverlay({
   const screenStreamRef = useRef<MediaStream | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const makingOfferRef = useRef<Map<string, boolean>>(new Map());
+  const iceRestartTimerRef = useRef<Map<string, number>>(new Map());
   const iceConfigRef = useRef<RTCConfiguration>({
     iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
   });
@@ -184,7 +191,6 @@ export function CallOverlay({
       .finally(() => setLoadingHistory(false));
   }, [showHistoryModal]);
 
-  // Call duration timer — only counts once at least one peer is genuinely connected (or for voice room active)
   const anyConnected = Object.values(remotePeers).some((p) => p.connectionState === 'connected');
   useEffect(() => {
     if (!activeCall) {
@@ -197,6 +203,10 @@ export function CallOverlay({
   }, [activeCall, anyConnected]);
 
   const cleanupCall = useCallback(() => {
+    iceRestartTimerRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    iceRestartTimerRef.current.clear();
+    pendingIceRef.current.clear();
+    makingOfferRef.current.clear();
     pcsRef.current.forEach((pc) => pc.close());
     pcsRef.current.clear();
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -210,19 +220,65 @@ export function CallOverlay({
     setMediaError(null);
   }, []);
 
+  const flushPendingIce = useCallback(async (peerUserId: string, pc: RTCPeerConnection) => {
+    const queued = pendingIceRef.current.get(peerUserId);
+    if (!queued || queued.length === 0 || !pc.remoteDescription) return;
+    pendingIceRef.current.delete(peerUserId);
+    for (const candidate of queued) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch {
+        // Ignore stale candidate after ICE restart
+      }
+    }
+  }, []);
+
+  const attachLocalTracks = useCallback((pc: RTCPeerConnection) => {
+    const stream = localStreamRef.current;
+    if (!stream) return;
+    const senders = pc.getSenders();
+    for (const track of stream.getTracks()) {
+      const alreadyAttached = senders.some((s) => s.track && s.track.id === track.id);
+      if (!alreadyAttached) {
+        pc.addTrack(track, stream);
+      }
+    }
+  }, []);
+
+  const createAndSendOffer = useCallback(
+    async (peerUserId: string, pc: RTCPeerConnection, callId: string, iceRestart = false) => {
+      if (makingOfferRef.current.get(peerUserId)) return;
+      makingOfferRef.current.set(peerUserId, true);
+      try {
+        const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+        if (pc.signalingState !== 'stable') return;
+        await pc.setLocalDescription(offer);
+        sendWs({
+          type: 'webrtc:offer',
+          callId,
+          toUserId: peerUserId,
+          sdp: pc.localDescription,
+        });
+      } catch {
+        // Ignore transient offer state race
+      } finally {
+        makingOfferRef.current.set(peerUserId, false);
+      }
+    },
+    [sendWs]
+  );
+
   const ensurePeerConnection = useCallback(
     (peerUserId: string, callId: string): RTCPeerConnection => {
       const existing = pcsRef.current.get(peerUserId);
-      if (existing) return existing;
+      if (existing) {
+        attachLocalTracks(existing);
+        return existing;
+      }
 
       const pc = new RTCPeerConnection(iceConfigRef.current);
       pcsRef.current.set(peerUserId, pc);
-
-      if (localStreamRef.current) {
-        localStreamRef.current.getTracks().forEach((track) => {
-          pc.addTrack(track, localStreamRef.current!);
-        });
-      }
+      attachLocalTracks(pc);
 
       pc.onicecandidate = (ev) => {
         if (ev.candidate) {
@@ -244,24 +300,60 @@ export function CallOverlay({
             stream,
             connectionState: pc.connectionState || 'connecting',
             muted: prev[peerUserId]?.muted ?? false,
-            cameraOn: prev[peerUserId]?.cameraOn ?? true,
+            cameraOn: prev[peerUserId]?.cameraOn ?? (ev.track.kind === 'video'),
             screenSharing: prev[peerUserId]?.screenSharing ?? false,
           },
         }));
       };
 
-      pc.onconnectionstatechange = () => {
+      const updateConnState = () => {
+        const state = pc.connectionState || pc.iceConnectionState || 'connecting';
         setRemotePeers((prev) => ({
           ...prev,
           [peerUserId]: {
             userId: peerUserId,
             stream: prev[peerUserId]?.stream ?? null,
-            connectionState: pc.connectionState || pc.iceConnectionState || 'connecting',
+            connectionState: state,
             muted: prev[peerUserId]?.muted ?? false,
             cameraOn: prev[peerUserId]?.cameraOn ?? false,
             screenSharing: prev[peerUserId]?.screenSharing ?? false,
           },
         }));
+
+        if (state === 'failed' || state === 'disconnected') {
+          const existingTimer = iceRestartTimerRef.current.get(peerUserId);
+          if (!existingTimer) {
+            const delay = state === 'failed' ? 300 : 2200;
+            const timerId = window.setTimeout(() => {
+              iceRestartTimerRef.current.delete(peerUserId);
+              if (
+                activeCallRef.current?.callId === callId &&
+                (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected')
+              ) {
+                if (typeof pc.restartIce === 'function') pc.restartIce();
+                if (currentUser.id < peerUserId) {
+                  void createAndSendOffer(peerUserId, pc, callId, true);
+                }
+              }
+            }, delay);
+            iceRestartTimerRef.current.set(peerUserId, timerId);
+          }
+        } else if (state === 'connected') {
+          const existingTimer = iceRestartTimerRef.current.get(peerUserId);
+          if (existingTimer) {
+            window.clearTimeout(existingTimer);
+            iceRestartTimerRef.current.delete(peerUserId);
+          }
+        }
+      };
+
+      pc.onconnectionstatechange = updateConnState;
+      pc.oniceconnectionstatechange = updateConnState;
+
+      pc.onnegotiationneeded = () => {
+        if (currentUser.id < peerUserId && pc.signalingState === 'stable') {
+          void createAndSendOffer(peerUserId, pc, callId);
+        }
       };
 
       setRemotePeers((prev) => ({
@@ -278,10 +370,10 @@ export function CallOverlay({
 
       return pc;
     },
-    [sendWs]
+    [attachLocalTracks, createAndSendOffer, currentUser.id, sendWs]
   );
 
-  // Acquire local media & initiate signaling when activeCall starts
+  // Acquire local media (with mobile camera->audio fallback) & initiate signaling
   useEffect(() => {
     if (!activeCall) {
       cleanupCall();
@@ -293,26 +385,56 @@ export function CallOverlay({
     setMediaError(null);
 
     (async () => {
-      try {
-        if (navigator.mediaDevices?.getUserMedia) {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            audio: true,
-            video: activeCall.mediaMode === 'video',
-          });
-          if (cancelled) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
+      if (navigator.mediaDevices?.getUserMedia) {
+        let stream: MediaStream | null = null;
+        if (activeCall.mediaMode === 'video') {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: true,
+              video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+            });
+          } catch {
+            // Fallback to audio-only if camera fails on mobile/desktop
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              setMediaError('Camera could not start; joined with microphone audio only.');
+            } catch (err) {
+              setMediaError(
+                err instanceof Error
+                  ? `Microphone/camera unavailable (${err.message}). Connected in listen mode.`
+                  : 'Microphone/camera access denied.'
+              );
+            }
           }
-          localStreamRef.current = stream;
-          setCameraOn(activeCall.mediaMode === 'video');
-          if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+        } else {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          } catch (err) {
+            setMediaError(
+              err instanceof Error
+                ? `Microphone unavailable (${err.message}). Connected in listen mode.`
+                : 'Microphone access denied.'
+            );
+          }
         }
-      } catch (err) {
-        setMediaError(
-          err instanceof Error
-            ? `Media unavailable (${err.message}). Connected in listen/signaling mode.`
-            : 'Microphone/camera access denied.'
-        );
+
+        if (cancelled) {
+          stream?.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (stream) {
+          localStreamRef.current = stream;
+          const hasCam = stream.getVideoTracks().length > 0;
+          setCameraOn(hasCam);
+          if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+          // Attach local tracks to any peers that already connected while media was resolving
+          pcsRef.current.forEach((pc, peerId) => {
+            attachLocalTracks(pc);
+            if (currentUser.id < peerId && pc.signalingState === 'stable') {
+              void createAndSendOffer(peerId, pc, activeCall.callId);
+            }
+          });
+        }
       }
 
       if (cancelled) return;
@@ -341,7 +463,7 @@ export function CallOverlay({
           targetId: activeCall.targetId,
           mediaMode: activeCall.mediaMode,
           muted: false,
-          cameraOn: activeCall.mediaMode === 'video',
+          cameraOn: Boolean(localStreamRef.current?.getVideoTracks().length),
         });
       }
     })();
@@ -349,7 +471,7 @@ export function CallOverlay({
     return () => {
       cancelled = true;
     };
-  }, [activeCall, sendWs, cleanupCall]);
+  }, [activeCall, sendWs, cleanupCall, attachLocalTracks, createAndSendOffer, currentUser.id]);
 
   // Register signaling handler from App WS
   useEffect(() => {
@@ -360,26 +482,26 @@ export function CallOverlay({
       if (ev.type === 'call:participant_joined' && ev.callId === current.callId) {
         if (ev.user.id === currentUser.id) return;
         const pc = ensurePeerConnection(ev.user.id, current.callId);
-        // Existing peer creates offer to newly joined participant
-        void (async () => {
-          try {
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            sendWs({
-              type: 'webrtc:offer',
-              callId: current.callId,
-              toUserId: ev.user.id,
-              sdp: pc.localDescription,
-            });
-          } catch {
-            // ignore offer race
-          }
-        })();
+        // Deterministic offerer avoids simultaneous-offer SDP glare
+        if (currentUser.id < ev.user.id && pc.signalingState === 'stable') {
+          void createAndSendOffer(ev.user.id, pc, current.callId);
+        }
       } else if (ev.type === 'webrtc:offer' && ev.callId === current.callId) {
         const pc = ensurePeerConnection(ev.fromUserId, current.callId);
+        const polite = currentUser.id < ev.fromUserId;
         void (async () => {
           try {
+            const offerCollision =
+              makingOfferRef.current.get(ev.fromUserId) || pc.signalingState !== 'stable';
+            if (offerCollision && !polite) {
+              return;
+            }
+            if (offerCollision && polite && pc.signalingState === 'have-local-offer') {
+              await pc.setLocalDescription({ type: 'rollback' });
+            }
             await pc.setRemoteDescription(new RTCSessionDescription(ev.sdp as RTCSessionDescriptionInit));
+            await flushPendingIce(ev.fromUserId, pc);
+            attachLocalTracks(pc);
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
             sendWs({
@@ -389,21 +511,28 @@ export function CallOverlay({
               sdp: pc.localDescription,
             });
           } catch {
-            // ignore
+            // Ignore transient signaling error
           }
         })();
       } else if (ev.type === 'webrtc:answer' && ev.callId === current.callId) {
         const pc = pcsRef.current.get(ev.fromUserId);
-        if (pc) {
+        if (pc && pc.signalingState === 'have-local-offer') {
           void pc
             .setRemoteDescription(new RTCSessionDescription(ev.sdp as RTCSessionDescriptionInit))
+            .then(() => flushPendingIce(ev.fromUserId, pc))
             .catch(() => {});
         }
       } else if (ev.type === 'webrtc:ice' && ev.callId === current.callId) {
+        if (!ev.candidate) return;
         const pc = pcsRef.current.get(ev.fromUserId);
-        if (pc && ev.candidate) {
-          void pc.addIceCandidate(new RTCIceCandidate(ev.candidate as RTCIceCandidateInit)).catch(() => {});
+        const candidateInit = ev.candidate as RTCIceCandidateInit;
+        if (!pc || !pc.remoteDescription) {
+          const queue = pendingIceRef.current.get(ev.fromUserId) || [];
+          queue.push(candidateInit);
+          pendingIceRef.current.set(ev.fromUserId, queue);
+          return;
         }
+        void pc.addIceCandidate(new RTCIceCandidate(candidateInit)).catch(() => {});
       } else if (ev.type === 'call:media_state' && ev.callId === current.callId) {
         setRemotePeers((prev) => ({
           ...prev,
@@ -419,6 +548,8 @@ export function CallOverlay({
           },
         }));
       } else if (ev.type === 'call:participant_left' && ev.callId === current.callId) {
+        pendingIceRef.current.delete(ev.userId);
+        makingOfferRef.current.delete(ev.userId);
         pcsRef.current.get(ev.userId)?.close();
         pcsRef.current.delete(ev.userId);
         setRemotePeers((prev) => {
@@ -433,7 +564,17 @@ export function CallOverlay({
         onCallEnded();
       }
     });
-  }, [currentUser.id, ensurePeerConnection, onRegisterSignalingHandler, sendWs, cleanupCall, onCallEnded]);
+  }, [
+    currentUser.id,
+    ensurePeerConnection,
+    onRegisterSignalingHandler,
+    sendWs,
+    cleanupCall,
+    onCallEnded,
+    flushPendingIce,
+    attachLocalTracks,
+    createAndSendOffer,
+  ]);
 
   function toggleMute() {
     const next = !muted;
@@ -462,15 +603,20 @@ export function CallOverlay({
         });
       } else if (next && navigator.mediaDevices?.getUserMedia) {
         try {
-          const vidStream = await navigator.mediaDevices.getUserMedia({ video: true });
+          const vidStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
           const track = vidStream.getVideoTracks()[0];
           if (track) {
             localStreamRef.current.addTrack(track);
-            pcsRef.current.forEach((pc) => pc.addTrack(track, localStreamRef.current!));
+            pcsRef.current.forEach((pc, peerId) => {
+              pc.addTrack(track, localStreamRef.current!);
+              if (pc.signalingState === 'stable') {
+                void createAndSendOffer(peerId, pc, activeCall?.callId || '');
+              }
+            });
             if (localVideoRef.current) localVideoRef.current.srcObject = localStreamRef.current;
           }
         } catch {
-          setMediaError('Unable to enable camera.');
+          setMediaError('Unable to enable camera on this device.');
           return;
         }
       }
@@ -487,25 +633,31 @@ export function CallOverlay({
     }
   }
 
+  const restoreCameraAfterShare = useCallback(() => {
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
+    const camTrack = localStreamRef.current?.getVideoTracks()[0] || null;
+    pcsRef.current.forEach((pc) => {
+      const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+      if (sender) {
+        void sender.replaceTrack(camTrack);
+      }
+    });
+    setScreenSharing(false);
+    if (activeCallRef.current) {
+      sendWs({
+        type: 'call:media_state',
+        callId: activeCallRef.current.callId,
+        muted,
+        cameraOn,
+        screenSharing: false,
+      });
+    }
+  }, [cameraOn, muted, sendWs]);
+
   async function toggleScreenShare() {
     if (screenSharing) {
-      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
-      screenStreamRef.current = null;
-      const camTrack = localStreamRef.current?.getVideoTracks()[0] || null;
-      pcsRef.current.forEach((pc) => {
-        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-        if (sender && camTrack) void sender.replaceTrack(camTrack);
-      });
-      setScreenSharing(false);
-      if (activeCall) {
-        sendWs({
-          type: 'call:media_state',
-          callId: activeCall.callId,
-          muted,
-          cameraOn,
-          screenSharing: false,
-        });
-      }
+      restoreCameraAfterShare();
       return;
     }
 
@@ -518,16 +670,19 @@ export function CallOverlay({
       const screenTrack = display.getVideoTracks()[0];
       if (!screenTrack) return;
       screenStreamRef.current = display;
-      pcsRef.current.forEach((pc) => {
+      pcsRef.current.forEach((pc, peerId) => {
         const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
         if (sender) {
           void sender.replaceTrack(screenTrack);
         } else {
           pc.addTrack(screenTrack, display);
+          if (pc.signalingState === 'stable' && activeCall) {
+            void createAndSendOffer(peerId, pc, activeCall.callId);
+          }
         }
       });
       screenTrack.onended = () => {
-        setScreenSharing(false);
+        restoreCameraAfterShare();
       };
       setScreenSharing(true);
       if (activeCall) {
@@ -572,7 +727,6 @@ export function CallOverlay({
 
   return (
     <>
-      {/* Incoming Call Modal */}
       {incomingInvite && !activeCall && (
         <div className="fixed bottom-20 lg:bottom-5 right-4 z-50 w-80 rounded-2xl bg-[#18191D] border border-[#22D3EE]/50 shadow-2xl p-4 space-y-3">
           <div className="flex items-center gap-3">
@@ -599,7 +753,7 @@ export function CallOverlay({
                 sendWs({ type: 'call:reject', callId: incomingInvite.callId });
                 onDismissInvite();
               }}
-              className="py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
+              className="min-h-[44px] py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
             >
               <PhoneOff className="w-3.5 h-3.5" />
               Decline
@@ -607,7 +761,7 @@ export function CallOverlay({
             <button
               type="button"
               onClick={() => onAcceptInvite(incomingInvite, 'audio')}
-              className="py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
+              className="min-h-[44px] py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
             >
               <Phone className="w-3.5 h-3.5" />
               Audio
@@ -615,7 +769,7 @@ export function CallOverlay({
             <button
               type="button"
               onClick={() => onAcceptInvite(incomingInvite, 'video')}
-              className="py-2 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
+              className="min-h-[44px] py-2 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
             >
               <Video className="w-3.5 h-3.5" />
               Video
@@ -624,17 +778,16 @@ export function CallOverlay({
         </div>
       )}
 
-      {/* Active Call Overlay */}
       {activeCall && minimized && (
         <div className="fixed bottom-20 lg:bottom-4 right-4 z-40 rounded-2xl bg-[#18191D] border border-[#6D5DF6]/50 shadow-2xl px-4 py-2.5 flex items-center gap-3">
           <div className="text-xs">
             <div className="font-semibold text-white">{activeCall.title}</div>
-            <div className="text-[11px] font-mono-tabular text-[#22D3EE]">{connectionSummary}</div>
+            <div className="text-[11px] font-mono tabular-nums text-[#22D3EE]">{connectionSummary}</div>
           </div>
           <button
             type="button"
             onClick={toggleMute}
-            className={`p-2 rounded-lg cursor-pointer ${muted ? 'bg-rose-600 text-white' : 'bg-[#262830] text-zinc-200'}`}
+            className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg cursor-pointer ${muted ? 'bg-rose-600 text-white' : 'bg-[#262830] text-zinc-200'}`}
           >
             {muted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
           </button>
@@ -642,7 +795,7 @@ export function CallOverlay({
             type="button"
             onClick={() => setMinimized(false)}
             title="Expand Call"
-            className="p-2 rounded-lg bg-[#262830] text-zinc-200 hover:text-white cursor-pointer"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-[#262830] text-zinc-200 hover:text-white cursor-pointer"
           >
             <Maximize2 className="w-4 h-4" />
           </button>
@@ -650,7 +803,7 @@ export function CallOverlay({
             type="button"
             onClick={hangUp}
             title="End Call"
-            className="p-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
           >
             <PhoneOff className="w-4 h-4" />
           </button>
@@ -662,14 +815,14 @@ export function CallOverlay({
           <div className="h-14 px-5 border-b border-white/[0.06] flex items-center justify-between">
             <div>
               <div className="font-display font-bold text-white text-sm">{activeCall.title}</div>
-              <div className="text-xs font-mono-tabular text-[#22D3EE]">
+              <div className="text-xs font-mono tabular-nums text-[#22D3EE]">
                 {connectionSummary} · {turnConfigured ? 'STUN + TURN Ready' : 'WebRTC P2P STUN'}
               </div>
             </div>
             <button
               type="button"
               onClick={() => setMinimized(true)}
-              className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-200 flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[40px] px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-200 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Minimize2 className="w-3.5 h-3.5" />
               <span>Minimize</span>
@@ -683,7 +836,6 @@ export function CallOverlay({
           )}
 
           <div className="flex-1 p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-center justify-center">
-            {/* Local Self Tile */}
             <div className="relative rounded-2xl bg-[#141519] border border-[#6D5DF6]/40 overflow-hidden aspect-video flex flex-col items-center justify-center p-4">
               {cameraOn ? (
                 <video
@@ -723,12 +875,11 @@ export function CallOverlay({
             ))}
           </div>
 
-          {/* Controls Bar */}
           <div className="p-4 border-t border-white/[0.06] bg-[#141519] flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
               onClick={toggleMute}
-              className={`min-w-[44px] min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer ${
+              className={`min-w-[44px] min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                 muted ? 'bg-rose-600 text-white' : 'bg-[#262830] hover:bg-[#323540] text-white'
               }`}
             >
@@ -739,7 +890,7 @@ export function CallOverlay({
             <button
               type="button"
               onClick={() => void toggleCamera()}
-              className={`min-w-[44px] min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer ${
+              className={`min-w-[44px] min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                 cameraOn ? 'bg-[#6D5DF6] text-white' : 'bg-[#262830] hover:bg-[#323540] text-white'
               }`}
             >
@@ -750,7 +901,7 @@ export function CallOverlay({
             <button
               type="button"
               onClick={() => void toggleScreenShare()}
-              className={`min-w-[44px] min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer ${
+              className={`min-w-[44px] min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                 screenSharing ? 'bg-[#06B6D4] text-white' : 'bg-[#262830] hover:bg-[#323540] text-white'
               }`}
             >
@@ -759,7 +910,7 @@ export function CallOverlay({
             </button>
 
             {audioOutputs.length > 0 && (
-              <div className="flex items-center gap-1.5 bg-[#262830] px-3 py-2 rounded-xl text-xs text-zinc-200">
+              <div className="min-h-[44px] flex items-center gap-1.5 bg-[#262830] px-3 py-2 rounded-xl text-xs text-zinc-200">
                 <Volume2 className="w-4 h-4 text-[#22D3EE]" />
                 <select
                   value={selectedSinkId}
@@ -779,7 +930,7 @@ export function CallOverlay({
             <button
               type="button"
               onClick={hangUp}
-              className="min-w-[44px] min-h-[44px] px-5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] px-5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer"
             >
               <PhoneOff className="w-4 h-4" />
               <span>End Call</span>
@@ -788,7 +939,6 @@ export function CallOverlay({
         </div>
       )}
 
-      {/* Call History Modal */}
       {showHistoryModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="w-full max-w-lg rounded-2xl bg-[#18191D] border border-white/10 p-5 space-y-4">
@@ -797,7 +947,11 @@ export function CallOverlay({
                 <History className="w-4 h-4 text-[#22D3EE]" />
                 <h4 className="font-display font-bold text-white">Call History</h4>
               </div>
-              <button type="button" onClick={onCloseHistoryModal} className="text-zinc-400 hover:text-white cursor-pointer">
+              <button
+                type="button"
+                onClick={onCloseHistoryModal}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -815,11 +969,11 @@ export function CallOverlay({
                       <div className="font-semibold text-white">
                         {c.mediaMode === 'video' ? 'Video Call' : 'Voice Call'} · {c.scope.replace('_', ' ')}
                       </div>
-                      <div className="text-zinc-400 font-mono-tabular">
+                      <div className="text-zinc-400 font-mono tabular-nums">
                         {new Date(c.startedAt).toLocaleString()} · {c.participantIds.length} participant(s)
                       </div>
                     </div>
-                    <div className="font-mono-tabular text-[#22D3EE]">
+                    <div className="font-mono tabular-nums text-[#22D3EE]">
                       {c.durationSeconds > 0 ? formatDuration(c.durationSeconds) : c.status}
                     </div>
                   </div>

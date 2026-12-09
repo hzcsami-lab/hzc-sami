@@ -1,15 +1,23 @@
 import type {
   AchievementRecord,
+  ActivityStatusRecord,
+  ApkReleaseRecord,
   AuditLogRecord,
   AvatarDecorationId,
+  BalanceDepositRequest,
   BkashPaymentOrder,
   BookmarkRecord,
   CallHistoryRecord,
   ChannelCategoryRecord,
   ChannelRecord,
+  ChatThemeId,
   CommunityEventRecord,
   CopyrightComplaintRecord,
+  CustomEmojiRecord,
+  CustomStickerRecord,
   DmThreadRecord,
+  EduAiThreadRecord,
+  EmergencyAlertRecord,
   EquippedItems,
   FriendshipRecord,
   GiveawayRecord,
@@ -20,20 +28,28 @@ import type {
   NameEffectId,
   NitroTier,
   NotificationPrefs,
+  NotificationRecord,
+  PasswordResetTokenRecord,
   PlatformRole,
   PremiumFeatureKey,
   PresenceStatus,
+  PrivacySettings,
+  ProfileStoryRecord,
   ProfileThemeId,
+  PublicProfileStory,
   PublicUser,
   PurchaseRecord,
+  RankDefinition,
   ReactionRoleBinding,
   RefundRequestRecord,
   ScheduledMessageRecord,
   SecurityLogRecord,
   ServerBoostRecord,
+  ServerInviteRecord,
   ServerPermissionFlag,
   ServerRecord,
   ServerRoleRecord,
+  SocialLinks,
   StoreProductRecord,
   SupportTicketRecord,
   UserReportRecord,
@@ -56,6 +72,14 @@ export const VALID_THEMES: ProfileThemeId[] = [
   'cobalt_midnight',
   'amethyst_velvet',
   'sapphire_slate',
+];
+
+export const VALID_CHAT_THEMES: ChatThemeId[] = [
+  'obsidian',
+  'violet_glow',
+  'cobalt_grid',
+  'cyber_teal',
+  'midnight_rose',
 ];
 
 export const VALID_DECORATIONS: AvatarDecorationId[] = [
@@ -84,6 +108,156 @@ export const PRESET_AVATAR_URLS = [
 
 export const SERVER_COLOR_LIST = ['#6D5DF6', '#3B82F6', '#7C3AED', '#2563EB', '#4F46E5', '#06B6D4'];
 
+export const DEFAULT_PRIVACY_SETTINGS: PrivacySettings = {
+  friendRequestScope: 'everyone',
+  dmScope: 'everyone',
+  hideLastActive: false,
+  hideActivity: false,
+};
+
+export const DEFAULT_RANKS: RankDefinition[] = [
+  {
+    id: 'rank_owner',
+    name: 'OWNER',
+    icon: '👑',
+    color: '#FDE047',
+    bgGradient: 'linear-gradient(135deg,#F59E0B,#EF4444)',
+    priceBdt: 0,
+    durationDays: null,
+    purchasable: false,
+    active: true,
+    isSystem: true,
+    description: 'Platform Owner verification emblem.',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'rank_admin',
+    name: 'ADMIN',
+    icon: '🛡️',
+    color: '#A78BFA',
+    bgGradient: 'linear-gradient(135deg,#6D5DF6,#3B82F6)',
+    priceBdt: 0,
+    durationDays: null,
+    purchasable: false,
+    active: true,
+    isSystem: true,
+    description: 'Platform Administration emblem.',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'rank_dev',
+    name: 'DEVELOPER',
+    icon: '⚙️',
+    color: '#38BDF8',
+    bgGradient: 'linear-gradient(135deg,#0284C7,#22D3EE)',
+    priceBdt: 0,
+    durationDays: null,
+    purchasable: false,
+    active: true,
+    isSystem: true,
+    description: 'NEXORA Platform Engineer & Builder.',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'rank_staff',
+    name: 'STAFF',
+    icon: '💠',
+    color: '#60A5FA',
+    bgGradient: 'linear-gradient(135deg,#2563EB,#6D5DF6)',
+    priceBdt: 0,
+    durationDays: null,
+    purchasable: false,
+    active: true,
+    isSystem: true,
+    description: 'Official NEXORA Staff & Support.',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'rank_mod',
+    name: 'MOD',
+    icon: '⚖️',
+    color: '#34D399',
+    bgGradient: 'linear-gradient(135deg,#059669,#06B6D4)',
+    priceBdt: 0,
+    durationDays: null,
+    purchasable: false,
+    active: true,
+    isSystem: true,
+    description: 'Community Safety Moderator.',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'rank_nitro',
+    name: 'NITRO',
+    icon: '✨',
+    color: '#F472B6',
+    bgGradient: 'linear-gradient(135deg,#8B5CF6,#EC4899)',
+    priceBdt: 0,
+    durationDays: 30,
+    purchasable: false,
+    active: true,
+    isSystem: true,
+    description: 'Active NEXORA Nitro subscriber.',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'rank_booster',
+    name: 'BOOSTER',
+    icon: '🚀',
+    color: '#22D3EE',
+    bgGradient: 'linear-gradient(135deg,#06B6D4,#3B82F6)',
+    priceBdt: 0,
+    durationDays: null,
+    purchasable: false,
+    active: true,
+    isSystem: true,
+    description: 'Boosted a community server.',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'rank_early',
+    name: 'EARLY SUPPORTER',
+    icon: '🌟',
+    color: '#FBBF24',
+    bgGradient: 'linear-gradient(135deg,#7C3AED,#F59E0B)',
+    priceBdt: 450,
+    durationDays: null,
+    purchasable: true,
+    active: true,
+    isSystem: true,
+    description: 'Founding generation community supporter.',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'rank_verified',
+    name: 'VERIFIED',
+    icon: '✓',
+    color: '#22D3EE',
+    bgGradient: 'linear-gradient(135deg,#0891B2,#2563EB)',
+    priceBdt: 0,
+    durationDays: null,
+    purchasable: false,
+    active: true,
+    isSystem: true,
+    description: 'Verified NEXORA Creator & Community Lead.',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'rank_premium',
+    name: 'PREMIUM',
+    icon: '💎',
+    color: '#C084FC',
+    bgGradient: 'linear-gradient(135deg,#6D5DF6,#22D3EE)',
+    priceBdt: 299,
+    durationDays: 30,
+    purchasable: true,
+    active: true,
+    isSystem: true,
+    description: '30-Day Glowing PREMIUM Identity Rank.',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
 export interface StoredUser {
   id: string;
   nexoraId: string;
@@ -96,11 +270,22 @@ export interface StoredUser {
   bannerUrl: string | null;
   profileTheme: ProfileThemeId;
   avatarDecoration: AvatarDecorationId;
+  chatTheme?: ChatThemeId;
   bio: string;
   customStatusEmoji?: string | null;
   customStatusText?: string | null;
+  activityStatus?: ActivityStatusRecord | null;
+  socialLinks?: SocialLinks;
+  favoriteGames?: string[];
+  lastActiveAt?: string;
+  privacySettings?: PrivacySettings;
   nameEffect: NameEffectId;
   badges: string[];
+  rankIds?: string[];
+  rankExpiries?: Record<string, string>;
+  balanceBdt?: number;
+  totalCreditedBdt?: number;
+  totalSpentBdt?: number;
   profileBgUrl?: string | null;
   profileMusicUrl?: string | null;
   nitroTier: NitroTier;
@@ -140,12 +325,14 @@ export interface OwnerBootstrapRecord {
 export interface DatabaseSchema {
   nextNexoraSeq: number;
   users: StoredUser[];
+  ranks: RankDefinition[];
   servers: ServerRecord[];
   channels: ChannelRecord[];
   categories: ChannelCategoryRecord[];
   serverRoles: ServerRoleRecord[];
   reactionRoles: ReactionRoleBinding[];
   serverBoosts: ServerBoostRecord[];
+  serverInvites: ServerInviteRecord[];
   messages: MessageRecord[];
   bookmarks: BookmarkRecord[];
   scheduledMessages: ScheduledMessageRecord[];
@@ -154,18 +341,21 @@ export interface DatabaseSchema {
   groupDms: GroupDmRecord[];
   readTimestamps: Record<string, Record<string, string>>;
   notificationPrefs: Record<string, NotificationPrefs>;
+  notifications: NotificationRecord[];
   userBlocks: Record<string, string[]>;
   userReports: UserReportRecord[];
   callHistory: CallHistoryRecord[];
   auditLogs: AuditLogRecord[];
   securityLogs: SecurityLogRecord[];
   loginHistory: LoginHistoryRecord[];
+  passwordResetTokens: PasswordResetTokenRecord[];
   sessions: UserSessionRecord[];
   ownerBootstrap: OwnerBootstrapRecord | null;
   verifiedOwnerIds: string[];
   purchases: PurchaseRecord[];
   storeProducts: StoreProductRecord[];
   bkashOrders: BkashPaymentOrder[];
+  balanceDeposits: BalanceDepositRequest[];
   walletTransactions: WalletTransaction[];
   refundRequests: RefundRequestRecord[];
   supportTickets: SupportTicketRecord[];
@@ -173,18 +363,26 @@ export interface DatabaseSchema {
   giveaways: GiveawayRecord[];
   marketplaceItems: MarketplaceItemRecord[];
   copyrightComplaints: CopyrightComplaintRecord[];
+  stories: ProfileStoryRecord[];
+  apkRelease: ApkReleaseRecord | null;
+  emergencyAlerts: EmergencyAlertRecord[];
+  customEmojis: CustomEmojiRecord[];
+  customStickers: CustomStickerRecord[];
+  eduAiThreads: EduAiThreadRecord[];
 }
 
 export function createDefaultDb(): DatabaseSchema {
   return {
     nextNexoraSeq: 1,
     users: [],
+    ranks: DEFAULT_RANKS.map((r) => ({ ...r })),
     servers: [],
     channels: [],
     categories: [],
     serverRoles: [],
     reactionRoles: [],
     serverBoosts: [],
+    serverInvites: [],
     messages: [],
     bookmarks: [],
     scheduledMessages: [],
@@ -193,18 +391,21 @@ export function createDefaultDb(): DatabaseSchema {
     groupDms: [],
     readTimestamps: {},
     notificationPrefs: {},
+    notifications: [],
     userBlocks: {},
     userReports: [],
     callHistory: [],
     auditLogs: [],
     securityLogs: [],
     loginHistory: [],
+    passwordResetTokens: [],
     sessions: [],
     ownerBootstrap: null,
     verifiedOwnerIds: [],
     purchases: [],
     storeProducts: DEFAULT_STORE_PRODUCTS.map((p) => ({ ...p })),
     bkashOrders: [],
+    balanceDeposits: [],
     walletTransactions: [],
     refundRequests: [],
     supportTickets: [],
@@ -212,6 +413,12 @@ export function createDefaultDb(): DatabaseSchema {
     giveaways: [],
     marketplaceItems: [],
     copyrightComplaints: [],
+    stories: [],
+    apkRelease: null,
+    emergencyAlerts: [],
+    customEmojis: [],
+    customStickers: [],
+    eduAiThreads: [],
   };
 }
 
@@ -269,16 +476,79 @@ export function computeEffectiveEntitlements(db: DatabaseSchema, user: StoredUse
   return Array.from(set);
 }
 
+export function getActiveUserRanks(db: DatabaseSchema, user: StoredUser): string[] {
+  const now = Date.now();
+  const activeRankIds = new Set<string>();
+  const rankMap = new Map(db.ranks.map((r) => [r.id, r]));
+
+  if (isVerifiedOwnerAccount(db, user)) {
+    activeRankIds.add('rank_owner');
+  } else if (user.platformRole === 'moderator') {
+    activeRankIds.add('rank_mod');
+  }
+  if (isNitroActive(user)) {
+    activeRankIds.add('rank_nitro');
+  }
+  if ((user.stats?.boostsGiven || 0) > 0) {
+    activeRankIds.add('rank_booster');
+  }
+
+  for (const rId of user.rankIds || []) {
+    const def = rankMap.get(rId);
+    if (!def || !def.active) continue;
+    const expiry = user.rankExpiries?.[rId];
+    if (expiry && new Date(expiry).getTime() <= now) continue;
+    activeRankIds.add(rId);
+  }
+  return Array.from(activeRankIds);
+}
+
+export function pruneExpiredStories(db: DatabaseSchema): boolean {
+  const now = Date.now();
+  const before = db.stories.length;
+  db.stories = db.stories.filter((s) => new Date(s.expiresAt).getTime() > now);
+  return db.stories.length !== before;
+}
+
+export function toPublicStory(
+  db: DatabaseSchema,
+  story: ProfileStoryRecord,
+  viewerUserId: string
+): PublicProfileStory {
+  const isAuthor = story.userId === viewerUserId;
+  const userMap = new Map(db.users.map((u) => [u.id, u]));
+  const base: PublicProfileStory = {
+    id: story.id,
+    userId: story.userId,
+    mediaUrl: story.mediaUrl,
+    mediaType: story.mediaType,
+    caption: story.caption,
+    expiresAt: story.expiresAt,
+    createdAt: story.createdAt,
+    hasViewed: story.viewerIds.includes(viewerUserId),
+  };
+  if (isAuthor) {
+    base.viewerCount = story.viewerIds.length;
+    base.viewers = story.viewerIds
+      .map((vid) => userMap.get(vid))
+      .filter((u): u is StoredUser => Boolean(u))
+      .map((u) => ({ id: u.id, username: u.username, avatarUrl: u.avatarUrl }));
+  }
+  return base;
+}
+
 export function toPublicUser(
   db: DatabaseSchema,
   user: StoredUser,
-  onlineUserIds: Set<string>
+  onlineUserIds: Set<string>,
+  viewerIsSelf = false
 ): PublicUser {
   const isOnline = onlineUserIds.has(user.id);
   const effectiveStatus: PresenceStatus =
     !isOnline || user.statusPreference === 'offline' ? 'offline' : user.statusPreference;
   const verifiedOwner = isVerifiedOwnerAccount(db, user);
   const nitroActive = isNitroActive(user);
+  const privacy = user.privacySettings ?? DEFAULT_PRIVACY_SETTINGS;
 
   return {
     id: user.id,
@@ -288,11 +558,19 @@ export function toPublicUser(
     bannerUrl: user.bannerUrl ?? null,
     profileTheme: user.profileTheme ?? 'default',
     avatarDecoration: user.avatarDecoration ?? 'none',
+    chatTheme: user.chatTheme ?? 'obsidian',
     bio: user.bio,
     customStatusEmoji: user.customStatusEmoji ?? null,
     customStatusText: user.customStatusText ?? null,
+    activityStatus:
+      viewerIsSelf || !privacy.hideActivity ? (user.activityStatus ?? null) : null,
+    socialLinks: user.socialLinks ?? {},
+    favoriteGames: user.favoriteGames ?? [],
+    lastActiveAt:
+      viewerIsSelf || !privacy.hideLastActive ? (user.lastActiveAt ?? user.createdAt) : null,
     nameEffect: user.nameEffect ?? 'none',
     badges: user.badges ?? [],
+    rankIds: getActiveUserRanks(db, user),
     profileBgUrl: user.profileBgUrl ?? null,
     profileMusicUrl: user.profileMusicUrl ?? null,
     nitroTier: verifiedOwner ? 'yearly' : nitroActive ? user.nitroTier : 'none',
@@ -503,12 +781,17 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
     ...base,
     ...raw,
     users: Array.isArray(raw.users) ? raw.users : [],
+    ranks:
+      Array.isArray(raw.ranks) && raw.ranks.length > 0
+        ? raw.ranks
+        : DEFAULT_RANKS.map((r) => ({ ...r })),
     servers: Array.isArray(raw.servers) ? raw.servers : [],
     channels: Array.isArray(raw.channels) ? raw.channels : [],
     categories: Array.isArray(raw.categories) ? raw.categories : [],
     serverRoles: Array.isArray(raw.serverRoles) ? raw.serverRoles : [],
     reactionRoles: Array.isArray(raw.reactionRoles) ? raw.reactionRoles : [],
     serverBoosts: Array.isArray(raw.serverBoosts) ? raw.serverBoosts : [],
+    serverInvites: Array.isArray(raw.serverInvites) ? raw.serverInvites : [],
     messages: Array.isArray(raw.messages) ? raw.messages : [],
     bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks : [],
     scheduledMessages: Array.isArray(raw.scheduledMessages) ? raw.scheduledMessages : [],
@@ -517,17 +800,20 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
     groupDms: Array.isArray(raw.groupDms) ? raw.groupDms : [],
     readTimestamps: raw.readTimestamps && typeof raw.readTimestamps === 'object' ? raw.readTimestamps : {},
     notificationPrefs: raw.notificationPrefs && typeof raw.notificationPrefs === 'object' ? raw.notificationPrefs : {},
+    notifications: Array.isArray(raw.notifications) ? raw.notifications : [],
     userBlocks: raw.userBlocks && typeof raw.userBlocks === 'object' ? raw.userBlocks : {},
     userReports: Array.isArray(raw.userReports) ? raw.userReports : [],
     callHistory: Array.isArray(raw.callHistory) ? raw.callHistory : [],
     auditLogs: Array.isArray(raw.auditLogs) ? raw.auditLogs : [],
     securityLogs: Array.isArray(raw.securityLogs) ? raw.securityLogs : [],
     loginHistory: Array.isArray(raw.loginHistory) ? raw.loginHistory : [],
+    passwordResetTokens: Array.isArray(raw.passwordResetTokens) ? raw.passwordResetTokens : [],
     sessions: Array.isArray(raw.sessions) ? raw.sessions : [],
     ownerBootstrap: raw.ownerBootstrap ?? null,
     verifiedOwnerIds: Array.isArray(raw.verifiedOwnerIds) ? raw.verifiedOwnerIds : [],
     purchases: Array.isArray(raw.purchases) ? raw.purchases : [],
     bkashOrders: Array.isArray(raw.bkashOrders) ? raw.bkashOrders : [],
+    balanceDeposits: Array.isArray(raw.balanceDeposits) ? raw.balanceDeposits : [],
     walletTransactions: Array.isArray(raw.walletTransactions) ? raw.walletTransactions : [],
     refundRequests: Array.isArray(raw.refundRequests) ? raw.refundRequests : [],
     supportTickets: Array.isArray(raw.supportTickets) ? raw.supportTickets : [],
@@ -535,11 +821,25 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
     giveaways: Array.isArray(raw.giveaways) ? raw.giveaways : [],
     marketplaceItems: Array.isArray(raw.marketplaceItems) ? raw.marketplaceItems : [],
     copyrightComplaints: Array.isArray(raw.copyrightComplaints) ? raw.copyrightComplaints : [],
+    stories: Array.isArray(raw.stories) ? raw.stories : [],
+    apkRelease: raw.apkRelease ?? null,
+    emergencyAlerts: Array.isArray(raw.emergencyAlerts) ? raw.emergencyAlerts : [],
+    customEmojis: Array.isArray(raw.customEmojis) ? raw.customEmojis : [],
+    customStickers: Array.isArray(raw.customStickers) ? raw.customStickers : [],
+    eduAiThreads: Array.isArray(raw.eduAiThreads) ? raw.eduAiThreads : [],
     storeProducts:
       Array.isArray(raw.storeProducts) && raw.storeProducts.length > 0
         ? raw.storeProducts
         : DEFAULT_STORE_PRODUCTS.map((p) => ({ ...p })),
   };
+
+  // Ensure all default ranks exist
+  const existingRankIds = new Set(db.ranks.map((r) => r.id));
+  for (const r of DEFAULT_RANKS) {
+    if (!existingRankIds.has(r.id)) {
+      db.ranks.push({ ...r });
+    }
+  }
 
   // Ensure all default store products exist if new ones were added in upgrades
   const existingProdIds = new Set(db.storeProducts.map((p) => p.id));
@@ -564,7 +864,17 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
       u.nexoraId = formatNexoraId(maxSeq);
     }
     if (!u.nameEffect) u.nameEffect = 'none';
+    if (!u.chatTheme) u.chatTheme = 'obsidian';
     if (!Array.isArray(u.badges)) u.badges = [];
+    if (!Array.isArray(u.rankIds)) u.rankIds = [];
+    if (!u.rankExpiries || typeof u.rankExpiries !== 'object') u.rankExpiries = {};
+    if (typeof u.balanceBdt !== 'number') u.balanceBdt = 0;
+    if (typeof u.totalCreditedBdt !== 'number') u.totalCreditedBdt = 0;
+    if (typeof u.totalSpentBdt !== 'number') u.totalSpentBdt = 0;
+    if (!u.privacySettings) u.privacySettings = { ...DEFAULT_PRIVACY_SETTINGS };
+    if (!u.socialLinks) u.socialLinks = {};
+    if (!Array.isArray(u.favoriteGames)) u.favoriteGames = [];
+    if (!u.lastActiveAt) u.lastActiveAt = u.createdAt;
     if (!u.nitroTier) u.nitroTier = 'none';
     if (typeof u.nitroExpiresAt === 'undefined') u.nitroExpiresAt = null;
     if (typeof u.boostCredits !== 'number') u.boostCredits = 0;
@@ -601,6 +911,9 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
     if (!srv.bannedIds) srv.bannedIds = [];
     if (!srv.timeoutUntil) srv.timeoutUntil = {};
     if (!srv.autoModKeywords) srv.autoModKeywords = [];
+    if (!srv.category) srv.category = 'Community';
+    if (!Array.isArray(srv.rules)) srv.rules = [];
+    if (!Array.isArray(srv.acceptedRulesUserIds)) srv.acceptedRulesUserIds = [];
     if (!srv.verificationLevel) srv.verificationLevel = srv.verifiedBadge ? 'verified' : 'none';
     // Ensure default Member role exists
     if (!db.serverRoles.some((r) => r.serverId === srv.id)) {
@@ -620,6 +933,8 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
   for (const chn of db.channels) {
     if (!chn.type) chn.type = 'text';
   }
+
+  pruneExpiredStories(db);
 
   return db;
 }

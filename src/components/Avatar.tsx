@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NAME_EFFECTS } from '../lib/api';
-import type { AvatarDecorationId, NameEffectId, PresenceStatus } from '../types';
+import type { AvatarDecorationId, NameEffectId, PresenceStatus, RankDefinition } from '../types';
 
 interface AvatarProps {
   src?: string | null;
@@ -9,6 +9,9 @@ interface AvatarProps {
   status?: PresenceStatus;
   showStatus?: boolean;
   decoration?: AvatarDecorationId;
+  hasStory?: boolean;
+  hasUnviewedStory?: boolean;
+  onStoryClick?: () => void;
   className?: string;
 }
 
@@ -229,6 +232,9 @@ export function Avatar({
   status = 'offline',
   showStatus = false,
   decoration = 'none',
+  hasStory = false,
+  hasUnviewedStory = false,
+  onStoryClick,
   className = '',
 }: AvatarProps) {
   const [failed, setFailed] = useState(false);
@@ -245,24 +251,48 @@ export function Avatar({
       .map((p) => p[0]?.toUpperCase() || '')
       .join('') || username.slice(0, 2).toUpperCase();
 
+  const innerAvatar = (
+    <div
+      className={`${SIZE_MAP[size]} rounded-full overflow-hidden bg-gradient-to-br from-[#6D5DF6] via-[#3B82F6] to-[#06B6D4] flex items-center justify-center font-display font-bold text-white ring-1 ring-white/10`}
+    >
+      {src && !failed ? (
+        <img
+          src={src}
+          alt={username}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <span>{initials}</span>
+      )}
+    </div>
+  );
+
   return (
     <div className={`relative inline-flex shrink-0 select-none ${className}`}>
       <AvatarDecorationOverlay decoration={decoration} size={size} />
-      <div
-        className={`${SIZE_MAP[size]} rounded-full overflow-hidden bg-gradient-to-br from-[#6D5DF6] via-[#3B82F6] to-[#06B6D4] flex items-center justify-center font-display font-bold text-white ring-1 ring-white/10`}
-      >
-        {src && !failed ? (
-          <img
-            src={src}
-            alt={username}
-            referrerPolicy="no-referrer"
-            onError={() => setFailed(true)}
-            className="w-full h-full object-cover"
-          />
-        ) : (
-          <span>{initials}</span>
-        )}
-      </div>
+      {hasStory ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            if (onStoryClick) {
+              e.stopPropagation();
+              onStoryClick();
+            }
+          }}
+          title="View 24h Story"
+          className={`rounded-full p-[2px] cursor-pointer ${
+            hasUnviewedStory
+              ? 'bg-gradient-to-tr from-[#6D5DF6] via-[#3B82F6] to-[#22D3EE]'
+              : 'bg-zinc-600'
+          }`}
+        >
+          <div className="rounded-full p-[1.5px] bg-[#16171B]">{innerAvatar}</div>
+        </button>
+      ) : (
+        innerAvatar
+      )}
       {showStatus && (
         <span
           title={STATUS_LABELS[status]}
@@ -287,3 +317,36 @@ export function NameText({
   return <span className={`${effectClass} ${className}`}>{username}</span>;
 }
 
+export function RankBadges({
+  rankIds = [],
+  ranks = [],
+  maxCount = 3,
+}: {
+  rankIds?: string[];
+  ranks?: RankDefinition[];
+  maxCount?: number;
+}) {
+  if (!rankIds.length || !ranks.length) return null;
+  const resolved = rankIds
+    .map((id) => ranks.find((r) => r.id === id && r.active))
+    .filter((r): r is RankDefinition => Boolean(r))
+    .slice(0, maxCount);
+
+  if (resolved.length === 0) return null;
+
+  return (
+    <span className="inline-flex items-center gap-1 shrink-0">
+      {resolved.map((r) => (
+        <span
+          key={r.id}
+          title={r.description || r.name}
+          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide whitespace-nowrap border border-white/10"
+          style={{ background: r.bgGradient || '#262830', color: r.color || '#fff' }}
+        >
+          <span aria-hidden="true">{r.icon}</span>
+          <span>{r.name}</span>
+        </span>
+      ))}
+    </span>
+  );
+}

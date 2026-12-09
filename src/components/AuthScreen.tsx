@@ -38,6 +38,12 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     username: string;
   } | null>(null);
   const [totpCode, setTotpCode] = useState('');
+  const [resetMode, setResetMode] = useState<'none' | 'request' | 'confirm'>('none');
+  const [resetIdentifier, setResetIdentifier] = useState('');
+  const [resetMethodHint, setResetMethodHint] = useState<string | null>(null);
+  const [resetCode, setResetCode] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
   const firebaseEnabled = isFirebaseConfigured();
 
   async function handleSubmit(e: FormEvent) {
@@ -140,6 +146,46 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       setError(err instanceof Error ? err.message : 'Google sign-in failed.');
     } finally {
       setGoogleLoading(false);
+    }
+  }
+
+  async function handleRequestReset(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setResetNotice(null);
+    setLoading(true);
+    try {
+      const res = await api.requestPasswordReset(resetIdentifier.trim());
+      setResetMethodHint(res.message);
+      setResetMode('confirm');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to locate account.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleConfirmReset(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await api.confirmPasswordReset({
+        identifier: resetIdentifier.trim(),
+        resetCode: resetCode.trim(),
+        newPassword: resetNewPassword,
+      });
+      setResetNotice(res.message);
+      setResetMode('none');
+      setMode('login');
+      setIdentifier(resetIdentifier.trim());
+      setPassword('');
+      setResetCode('');
+      setResetNewPassword('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Password reset failed.');
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -273,6 +319,12 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </button>
           </div>
 
+          {resetNotice && (
+            <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-sm leading-snug">
+              {resetNotice}
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"
@@ -282,6 +334,86 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </div>
           )}
 
+          {resetMode !== 'none' ? (
+            <form
+              onSubmit={resetMode === 'request' ? handleRequestReset : handleConfirmReset}
+              className="space-y-4 rounded-2xl bg-[#1B1C21] border border-white/10 p-5"
+            >
+              <div className="space-y-1">
+                <h3 className="font-display font-bold text-base text-white">Reset Account Password</h3>
+                <p className="text-xs text-zinc-400">
+                  {resetMode === 'request'
+                    ? 'Verify using Two-Factor Authentication or a one-time reset token issued by the NEXORA Platform Owner.'
+                    : resetMethodHint}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-zinc-300">
+                  Email, Username, or NEXORA ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={resetIdentifier}
+                  onChange={(e) => setResetIdentifier(e.target.value)}
+                  placeholder="username or NXR-12345"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#141519] border border-white/10 text-sm text-white focus:outline-none focus:border-[#22D3EE]"
+                />
+              </div>
+
+              {resetMode === 'confirm' && (
+                <>
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-zinc-300">
+                      6-Digit 2FA Code / Backup Code / Owner Reset Token
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={resetCode}
+                      onChange={(e) => setResetCode(e.target.value)}
+                      placeholder="123456 or NXRP-XXXXXXXX"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#141519] border border-white/10 text-sm font-mono uppercase text-white focus:outline-none focus:border-[#22D3EE]"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-zinc-300">New Password (6+ chars)</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={resetNewPassword}
+                      onChange={(e) => setResetNewPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#141519] border border-white/10 text-sm text-white focus:outline-none focus:border-[#22D3EE]"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetMode('none');
+                    setError(null);
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#141519] border border-white/10 text-xs text-zinc-300 hover:text-white cursor-pointer"
+                >
+                  Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex-1 min-h-[42px] px-4 rounded-xl bg-gradient-to-r from-[#6D5DF6] to-[#3B82F6] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{resetMode === 'request' ? 'Verify Account' : 'Update Password'}</span>
+                </button>
+              </div>
+            </form>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             {twoFactorChallenge ? (
               <div className="space-y-4">
@@ -445,6 +577,22 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              {mode === 'login' && (
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetIdentifier(identifier);
+                      setResetMode('request');
+                      setError(null);
+                      setResetNotice(null);
+                    }}
+                    className="text-xs text-[#22D3EE] hover:underline cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+              )}
             </div>
 
             <button
@@ -508,6 +656,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               </>
             )}
           </form>
+          )}
         </div>
       </div>
     </div>

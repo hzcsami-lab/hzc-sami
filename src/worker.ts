@@ -6,6 +6,7 @@ import {
 } from './shared/nexoraCore.ts';
 import { handleCommunityRoutes } from './shared/nexoraRoutesCommunity.ts';
 import { handleCoreRoutes } from './shared/nexoraRoutesCore.ts';
+import { handleExtendedRoutes } from './shared/nexoraRoutesExtended.ts';
 import {
   handleUserDisconnect,
   handleWebSocketMessage,
@@ -374,6 +375,27 @@ export class NexoraStoreDO {
         await putChunkedString(this.ctx.storage, `upload_data:${filename}`, bytesToBase64(bytes));
         return `/uploads/${filename}`;
       },
+      saveApk: async (bytes, fileName) => {
+        const rand = new Uint8Array(4);
+        crypto.getRandomValues(rand);
+        const safe = fileName.replace(/[^a-zA-Z0-9_.-]/g, '_');
+        const storageKey = `${Date.now()}_${bytesToHex(rand)}_${safe}`;
+        await putChunkedString(this.ctx.storage, `apk_data:${storageKey}`, bytesToBase64(bytes));
+        return storageKey;
+      },
+      readApk: async (storageKey) => {
+        const rawB64 = await getChunkedString(this.ctx.storage, `apk_data:${storageKey}`);
+        if (!rawB64) return null;
+        return base64ToBytes(rawB64);
+      },
+      deleteApk: async (storageKey) => {
+        const count = await this.ctx.storage.get<number>(`apk_data:${storageKey}:count`);
+        if (count && count > 0) {
+          const keys = [`apk_data:${storageKey}:count`];
+          for (let i = 0; i < count; i++) keys.push(`apk_data:${storageKey}:${i}`);
+          await this.ctx.storage.delete(keys);
+        }
+      },
       signSessionToken: (payload) => this.signSessionToken(payload),
       verifySessionToken: (token) => this.verifySessionToken(token),
       hashPassword: (password, salt) => this.hashPassword(password, salt),
@@ -521,6 +543,35 @@ export class NexoraStoreDO {
       return new Response(bytes as unknown as BodyInit, { status: 200, headers });
     }
 
+    // Serve APK Binary Release
+    if (pathname === '/api/apk/download' && method === 'GET') {
+      const release = this.db?.apkRelease;
+      const errHeaders = new Headers({ 'Content-Type': 'application/json; charset=utf-8' });
+      applyCorsHeaders(errHeaders, request, this.env);
+      if (!release) {
+        return new Response(JSON.stringify({ error: 'No Android APK release is currently available.' }), {
+          status: 404,
+          headers: errHeaders,
+        });
+      }
+      const rawB64 = await getChunkedString(this.ctx.storage, `apk_data:${release.storageKey}`);
+      if (!rawB64) {
+        return new Response(JSON.stringify({ error: 'APK binary not found in edge storage.' }), {
+          status: 404,
+          headers: errHeaders,
+        });
+      }
+      const bytes = base64ToBytes(rawB64);
+      const headers = new Headers({
+        'Content-Type': 'application/vnd.android.package-archive',
+        'Content-Disposition': `attachment; filename="${release.fileName.replace(/"/g, '')}"`,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+      });
+      applyCorsHeaders(headers, request, this.env);
+      return new Response(bytes as unknown as BodyInit, { status: 200, headers });
+    }
+
     // JSON API Request
     let parsedBody: unknown = {};
     if (method !== 'GET' && method !== 'HEAD') {
@@ -554,6 +605,9 @@ export class NexoraStoreDO {
     let out = await handleCoreRoutes(nReq, adapter);
     if (!out) {
       out = await handleCommunityRoutes(nReq, adapter);
+    }
+    if (!out) {
+      out = await handleExtendedRoutes(nReq, adapter);
     }
 
     // Ensure DO alarm checks upcoming scheduled messages

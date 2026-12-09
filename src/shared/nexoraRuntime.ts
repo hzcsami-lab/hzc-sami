@@ -1,5 +1,6 @@
 import type {
   AuditLogRecord,
+  NotificationRecord,
   SecurityLogRecord,
   ServerRecord,
   WsServerEvent,
@@ -52,6 +53,9 @@ export interface NexoraRuntimeAdapter {
   isSecureRequest(req: NexoraRequest): boolean;
   verifyFirebaseToken(idToken: string): Promise<{ uid: string; email?: string; name?: string; picture?: string }>;
   saveUpload(base64Bytes: Uint8Array, ext: string, mimeType: string): Promise<string>;
+  saveApk?: (bytes: Uint8Array, fileName: string) => Promise<string>;
+  readApk?: (storageKey: string) => Promise<Uint8Array | null>;
+  deleteApk?: (storageKey: string) => Promise<void>;
   signSessionToken(payload: { uid: string; sid: string; exp: number }): Promise<string>;
   verifySessionToken(token: string): Promise<{ uid: string; sid?: string; exp: number } | null>;
   hashPassword(password: string, salt?: string): Promise<{ hash: string; salt: string }>;
@@ -140,6 +144,50 @@ export function appendSecurityLog(
   db.securityLogs.unshift(rec);
   if (db.securityLogs.length > 400) db.securityLogs.length = 400;
   return rec;
+}
+
+export function createUserNotification(
+  db: DatabaseSchema,
+  adapter: NexoraRuntimeAdapter,
+  userIds: Iterable<string>,
+  payload: {
+    kind: NotificationRecord['kind'];
+    title: string;
+    body: string;
+    linkSpace?: string;
+    linkTargetId?: string;
+  }
+): void {
+  const now = new Date().toISOString();
+  const uniqueIds = Array.from(new Set(userIds));
+  for (const uid of uniqueIds) {
+    const rec: NotificationRecord = {
+      id: newId('ntf'),
+      userId: uid,
+      kind: payload.kind,
+      title: payload.title,
+      body: payload.body,
+      read: false,
+      linkSpace: payload.linkSpace,
+      linkTargetId: payload.linkTargetId,
+      createdAt: now,
+    };
+    db.notifications.unshift(rec);
+    const prefs = db.notificationPrefs[uid];
+    if (!prefs?.dnd || payload.kind === 'emergency') {
+      adapter.broadcastToUsers([uid], {
+        type: 'notification:alert',
+        title: rec.title,
+        body: rec.body,
+        kind: rec.kind,
+        linkSpace: rec.linkSpace,
+        notification: rec,
+      });
+    }
+  }
+  if (db.notifications.length > 3000) {
+    db.notifications.length = 3000;
+  }
 }
 
 export function getAccessibleServerIds(db: DatabaseSchema, userId: string): Set<string> {
@@ -518,6 +566,7 @@ export function handleWebSocketMessage(
       CALL_STORE.activeCalls.set(callId, session);
     }
     if (!session) return;
+    const existingIds = Array.from(session.participantIds).filter((id) => id !== userId);
     session.participantIds.add(userId);
     session.mediaStates.set(userId, {
       muted: Boolean(msg.muted),
@@ -525,11 +574,32 @@ export function handleWebSocketMessage(
       screenSharing: false,
     });
     const pubUser = toPublicUser(db, user, onlineIds);
+    // Notify everyone in the call (including newcomer) that this user joined
     adapter.broadcastToUsers(Array.from(session.participantIds), {
       type: 'call:participant_joined',
       callId,
       user: pubUser,
     });
+    // Also inform newcomer about existing participants & their media states
+    for (const existingId of existingIds) {
+      const existingUser = db.users.find((u) => u.id === existingId);
+      if (existingUser) {
+        adapter.broadcastToUsers([userId], {
+          type: 'call:participant_joined',
+          callId,
+          user: toPublicUser(db, existingUser, onlineIds),
+        });
+        const mState = session.mediaStates.get(existingId);
+        if (mState) {
+          adapter.broadcastToUsers([userId], {
+            type: 'call:media_state',
+            callId,
+            userId: existingId,
+            ...mState,
+          });
+        }
+      }
+    }
     return;
   }
 

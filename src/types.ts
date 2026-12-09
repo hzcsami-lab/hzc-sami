@@ -43,6 +43,20 @@ export type NameEffectId =
   | 'cobalt_wave'
   | 'aurora_prism';
 
+export type ChatThemeId =
+  | 'obsidian'
+  | 'violet_glow'
+  | 'cobalt_grid'
+  | 'cyber_teal'
+  | 'midnight_rose';
+
+export type ServerCategory =
+  | 'Gaming'
+  | 'Education'
+  | 'Technology'
+  | 'Art & Design'
+  | 'Community';
+
 export type StoreCategoryId =
   | 'avatar_frames'
   | 'animated_frames'
@@ -56,7 +70,8 @@ export type StoreCategoryId =
   | 'server_decorations'
   | 'server_icons'
   | 'nitro_plans'
-  | 'boost_packs';
+  | 'boost_packs'
+  | 'ranks';
 
 export type ServerPermissionFlag =
   | 'manage_channels'
@@ -98,6 +113,43 @@ export interface NotificationPrefs {
   dnd: boolean;
   soundEnabled: boolean;
   mutedTargetIds: string[];
+  browserPushEnabled?: boolean;
+}
+
+export interface PrivacySettings {
+  friendRequestScope: 'everyone' | 'server_members' | 'none';
+  dmScope: 'everyone' | 'friends' | 'server_members';
+  hideLastActive: boolean;
+  hideActivity: boolean;
+}
+
+export interface SocialLinks {
+  github?: string;
+  youtube?: string;
+  discord?: string;
+  website?: string;
+  instagram?: string;
+}
+
+export interface ActivityStatusRecord {
+  type: 'playing' | 'listening' | 'studying' | 'coding' | 'custom';
+  label: string;
+  updatedAt: string;
+}
+
+export interface RankDefinition {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  bgGradient: string;
+  priceBdt: number;
+  durationDays: number | null;
+  purchasable: boolean;
+  active: boolean;
+  isSystem?: boolean;
+  description?: string;
+  createdAt: string;
 }
 
 export interface PublicUser {
@@ -108,11 +160,17 @@ export interface PublicUser {
   bannerUrl: string | null;
   profileTheme: ProfileThemeId;
   avatarDecoration: AvatarDecorationId;
+  chatTheme?: ChatThemeId;
   bio: string;
   customStatusEmoji?: string | null;
   customStatusText?: string | null;
+  activityStatus?: ActivityStatusRecord | null;
+  socialLinks?: SocialLinks;
+  favoriteGames?: string[];
+  lastActiveAt?: string | null;
   nameEffect: NameEffectId;
   badges: string[];
+  rankIds: string[];
   profileBgUrl?: string | null;
   profileMusicUrl?: string | null;
   nitroTier: NitroTier;
@@ -156,12 +214,13 @@ export interface StoreProductRecord {
   stock: number | null;
   active: boolean;
   animated: boolean;
-  previewType: 'frame' | 'banner' | 'badge' | 'theme' | 'name_effect' | 'pack' | 'server' | 'nitro' | 'boost';
+  previewType: 'frame' | 'banner' | 'badge' | 'theme' | 'name_effect' | 'pack' | 'server' | 'nitro' | 'boost' | 'rank';
   previewValue: string;
   grantFeature?: PremiumFeatureKey;
   grantDecoration?: AvatarDecorationId;
   grantTheme?: ProfileThemeId;
   grantNameEffect?: NameEffectId;
+  grantRankId?: string;
   nitroPlan?: 'monthly' | 'yearly';
   boostPackAmount?: number;
   createdAt: string;
@@ -185,7 +244,7 @@ export interface BkashPaymentOrder {
   orderRef: string;
   userId: string;
   username: string;
-  itemType: 'store_product' | 'marketplace_item' | 'nitro' | 'server_boost';
+  itemType: 'store_product' | 'marketplace_item' | 'nitro' | 'server_boost' | 'rank';
   itemId: string;
   itemTitle: string;
   amountBdt: number;
@@ -200,10 +259,33 @@ export interface BkashPaymentOrder {
   createdAt: string;
 }
 
+export interface BalanceDepositRequest {
+  id: string;
+  depositRef: string;
+  userId: string;
+  username: string;
+  amountBdt: number;
+  bkashReceiverNumber: string;
+  senderNumber: string;
+  trxId: string;
+  notes?: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  reviewedBy?: string;
+  reviewedAt?: string;
+  rejectReason?: string;
+  createdAt: string;
+}
+
+export interface WalletSummary {
+  balanceBdt: number;
+  totalCreditedBdt: number;
+  totalSpentBdt: number;
+}
+
 export interface WalletTransaction {
   id: string;
   userId: string;
-  kind: 'purchase' | 'nitro' | 'boost' | 'reward' | 'refund';
+  kind: 'purchase' | 'nitro' | 'boost' | 'reward' | 'refund' | 'deposit' | 'admin_credit' | 'admin_debit' | 'rank';
   title: string;
   amountBdt: number;
   reference: string;
@@ -221,6 +303,127 @@ export interface RefundRequestRecord {
   reason: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   adminNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PasswordResetTokenRecord {
+  id: string;
+  userId: string;
+  tokenHash: string;
+  createdBy: 'owner' | 'self_2fa';
+  expiresAt: string;
+  usedAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationRecord {
+  id: string;
+  userId: string;
+  kind: 'friend_request' | 'dm' | 'mention' | 'payment' | 'support' | 'rank' | 'emergency' | 'system' | 'call';
+  title: string;
+  body: string;
+  read: boolean;
+  linkSpace?: string;
+  linkTargetId?: string;
+  createdAt: string;
+}
+
+export interface ServerInviteRecord {
+  id: string;
+  serverId: string;
+  code: string;
+  creatorId: string;
+  maxUses: number | null;
+  uses: number;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export interface ProfileStoryRecord {
+  id: string;
+  userId: string;
+  mediaUrl: string;
+  mediaType: 'image' | 'video';
+  caption: string;
+  expiresAt: string;
+  viewerIds: string[];
+  createdAt: string;
+}
+
+export interface PublicProfileStory {
+  id: string;
+  userId: string;
+  mediaUrl: string;
+  mediaType: 'image' | 'video';
+  caption: string;
+  expiresAt: string;
+  createdAt: string;
+  hasViewed: boolean;
+  viewerCount?: number;
+  viewers?: { id: string; username: string; avatarUrl: string }[];
+}
+
+export interface ApkReleaseRecord {
+  id: string;
+  version: string;
+  fileName: string;
+  sizeBytes: number;
+  releaseNotes: string;
+  uploadedByUserId: string;
+  uploadedByUsername: string;
+  uploadedAt: string;
+  storageKey: string;
+}
+
+export interface EmergencyAlertRecord {
+  id: string;
+  title: string;
+  message: string;
+  severity: 'info' | 'warning' | 'critical';
+  targetUserIds: string[] | null;
+  acknowledgedByIds: string[];
+  dismissedByIds: string[];
+  createdByUserId: string;
+  createdByUsername: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface CustomEmojiRecord {
+  id: string;
+  name: string;
+  imageUrl: string;
+  uploaderId: string;
+  serverId?: string | null;
+  createdAt: string;
+}
+
+export interface CustomStickerRecord {
+  id: string;
+  name: string;
+  imageUrl: string;
+  uploaderId: string;
+  serverId?: string | null;
+  createdAt: string;
+}
+
+export interface EduAiMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  mode?: 'explain' | 'steps' | 'quiz';
+  createdAt: string;
+}
+
+export interface EduAiThreadRecord {
+  id: string;
+  userId: string;
+  title: string;
+  subject: string;
+  level: string;
+  language: 'en' | 'bn';
+  messages: EduAiMessage[];
   createdAt: string;
   updatedAt: string;
 }
@@ -270,7 +473,12 @@ export interface ServerRecord {
   iconColor: string;
   themeAccent?: string;
   slug?: string | null;
+  category?: ServerCategory;
+  description?: string;
   welcomeMessage?: string;
+  rules?: string[];
+  requireRulesAcceptance?: boolean;
+  acceptedRulesUserIds?: string[];
   ownerId: string;
   visibility: ServerVisibility;
   status: ServerStatus;
@@ -601,7 +809,19 @@ export interface AuditLogRecord {
   actorUsername: string;
   actorRole: PlatformRole;
   action: string;
-  targetType: 'server' | 'channel' | 'user' | 'security' | 'store' | 'payment' | 'support' | 'community';
+  targetType:
+    | 'server'
+    | 'channel'
+    | 'user'
+    | 'security'
+    | 'store'
+    | 'payment'
+    | 'support'
+    | 'community'
+    | 'rank'
+    | 'apk'
+    | 'emergency'
+    | 'balance';
   targetId: string;
   targetLabel: string;
   details: string;
@@ -619,8 +839,10 @@ export interface OwnerStatusInfo {
 export interface StoreOverview {
   catalog: PremiumCatalogItem[];
   products: StoreProductRecord[];
+  ranks: RankDefinition[];
   stripeConfigured: boolean;
   bkashNumber: string;
+  balanceBdt: number;
   entitlements: PremiumFeatureKey[];
   isVerifiedOwner: boolean;
   purchases: PurchaseRecord[];
@@ -630,6 +852,15 @@ export interface StoreOverview {
 export interface WorkspaceSnapshot {
   token?: string;
   user: PublicUser;
+  wallet: WalletSummary;
+  privacySettings: PrivacySettings;
+  ranks: RankDefinition[];
+  notifications: NotificationRecord[];
+  emergencyAlerts: EmergencyAlertRecord[];
+  stories: PublicProfileStory[];
+  customEmojis: CustomEmojiRecord[];
+  customStickers: CustomStickerRecord[];
+  apkRelease: ApkReleaseRecord | null;
   servers: ServerRecord[];
   channels: ChannelRecord[];
   categories: ChannelCategoryRecord[];
@@ -649,6 +880,8 @@ export interface WorkspaceSnapshot {
 export type WsServerEvent =
   | { type: 'presence:changed'; userId: string; effectiveStatus: PresenceStatus }
   | { type: 'user:updated'; user: PublicUser }
+  | { type: 'ranks:updated'; ranks: RankDefinition[] }
+  | { type: 'wallet:updated'; wallet: WalletSummary }
   | { type: 'server:created'; server: ServerRecord; channels: ChannelRecord[]; categories?: ChannelCategoryRecord[]; roles?: ServerRoleRecord[] }
   | { type: 'server:updated'; server: ServerRecord }
   | { type: 'server:deleted'; serverId: string }
@@ -680,5 +913,10 @@ export type WsServerEvent =
   | { type: 'webrtc:offer'; callId: string; fromUserId: string; sdp: unknown }
   | { type: 'webrtc:answer'; callId: string; fromUserId: string; sdp: unknown }
   | { type: 'webrtc:ice'; callId: string; fromUserId: string; candidate: unknown }
-  | { type: 'notification:alert'; title: string; body: string; kind: string; linkSpace?: string }
+  | { type: 'notification:alert'; title: string; body: string; kind: string; linkSpace?: string; notification?: NotificationRecord }
+  | { type: 'emergency:alert'; alert: EmergencyAlertRecord }
+  | { type: 'emergency:updated'; alert: EmergencyAlertRecord }
+  | { type: 'story:created'; story: PublicProfileStory }
+  | { type: 'story:deleted'; storyId: string; userId: string }
+  | { type: 'custom_assets:updated'; customEmojis: CustomEmojiRecord[]; customStickers: CustomStickerRecord[] }
   | { type: 'xp:level_up'; level: number; xp: number; unlockedAchievements: AchievementRecord[] };

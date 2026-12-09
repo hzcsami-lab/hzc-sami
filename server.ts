@@ -15,6 +15,7 @@ import {
 } from './src/shared/nexoraCore.ts';
 import { handleCoreRoutes } from './src/shared/nexoraRoutesCore.ts';
 import { handleCommunityRoutes } from './src/shared/nexoraRoutesCommunity.ts';
+import { handleExtendedRoutes } from './src/shared/nexoraRoutesExtended.ts';
 import {
   handleUserDisconnect,
   handleWebSocketMessage,
@@ -29,6 +30,7 @@ const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+const APK_DIR = path.join(DATA_DIR, 'apk');
 const DB_FILE = path.join(DATA_DIR, 'nexora-store.json');
 const SESSION_COOKIE_NAME = 'nexora_session';
 const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
@@ -36,6 +38,7 @@ const SESSION_SECRET_FILE = path.join(DATA_DIR, 'session-secret.key');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+fs.mkdirSync(APK_DIR, { recursive: true });
 
 function loadOrCreateSessionSecret(): string {
   const envSecret = process.env.SESSION_SECRET?.trim();
@@ -201,6 +204,21 @@ const runtimeAdapter: NexoraRuntimeAdapter = {
     fs.writeFileSync(path.join(UPLOADS_DIR, filename), bytes);
     return `/uploads/${filename}`;
   },
+  saveApk: async (bytes, fileName) => {
+    const safe = path.basename(fileName).replace(/[^a-zA-Z0-9_.-]/g, '_');
+    const storageKey = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${safe}`;
+    fs.writeFileSync(path.join(APK_DIR, storageKey), bytes);
+    return storageKey;
+  },
+  readApk: async (storageKey) => {
+    const target = path.join(APK_DIR, path.basename(storageKey));
+    if (!fs.existsSync(target)) return null;
+    return fs.readFileSync(target);
+  },
+  deleteApk: async (storageKey) => {
+    const target = path.join(APK_DIR, path.basename(storageKey));
+    if (fs.existsSync(target)) fs.unlinkSync(target);
+  },
   signSessionToken: async (payload) => signTokenSync(payload),
   verifySessionToken: async (token) => verifyTokenSync(token),
   hashPassword: async (password, existingSalt) => {
@@ -309,7 +327,7 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '18mb' }));
+  app.use(express.json({ limit: '24mb' }));
 
   // Serve uploaded images, voice messages & files
   app.get('/uploads/:filename', (req, res) => {
@@ -321,6 +339,25 @@ async function startServer() {
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.sendFile(target);
+  });
+
+  // Direct binary APK download (Owner-uploaded release)
+  app.get('/api/apk/download', async (_req, res) => {
+    const release = db.apkRelease;
+    if (!release || !runtimeAdapter.readApk) {
+      res.status(404).json({ error: 'No Android APK release is currently available.' });
+      return;
+    }
+    const bytes = await runtimeAdapter.readApk(release.storageKey);
+    if (!bytes) {
+      res.status(404).json({ error: 'APK binary missing on server storage.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${release.fileName.replace(/"/g, '')}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(Buffer.from(bytes));
   });
 
   // Unified API Handler
@@ -336,6 +373,11 @@ async function startServer() {
       const commOut = await handleCommunityRoutes(nReq, runtimeAdapter);
       if (commOut) {
         sendNexoraResponse(req, res, commOut);
+        return;
+      }
+      const extOut = await handleExtendedRoutes(nReq, runtimeAdapter);
+      if (extOut) {
+        sendNexoraResponse(req, res, extOut);
         return;
       }
       res.status(404).json({ error: `API endpoint not found (${nReq.method} ${nReq.pathname}).` });

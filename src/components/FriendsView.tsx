@@ -1,24 +1,33 @@
 import { useState, type FormEvent } from 'react';
 import {
+  Ban,
   Check,
   Loader2,
   Menu,
   MessageSquare,
+  Phone,
   Search,
+  ShieldOff,
   UserMinus,
   UserPlus,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { DmThreadRecord, FriendshipRecord, PublicUser } from '../types';
-import { Avatar, STATUS_LABELS } from './Avatar';
+import type { DmThreadRecord, FriendshipRecord, PublicUser, RankDefinition, ServerRecord } from '../types';
+import { Avatar, NameText, RankBadges, STATUS_LABELS } from './Avatar';
 
 interface FriendsViewProps {
   currentUser: PublicUser;
   usersMap: Map<string, PublicUser>;
   friendships: FriendshipRecord[];
+  blockedUserIds?: string[];
+  servers?: ServerRecord[];
+  ranks?: RankDefinition[];
   onOpenDm: (thread: DmThreadRecord, targetUser: PublicUser) => void;
+  onStartCall?: (user: PublicUser, mediaMode: 'audio' | 'video') => void;
+  onBlockChanged?: (blockedIds: string[]) => void;
   onFriendshipAdded: (friendship: FriendshipRecord, targetUser: PublicUser, dmThread?: DmThreadRecord) => void;
   onFriendshipAccepted: (friendship: FriendshipRecord, dmThread: DmThreadRecord) => void;
   onFriendshipRemoved: (friendshipId: string) => void;
@@ -29,13 +38,18 @@ export function FriendsView({
   currentUser,
   usersMap,
   friendships,
+  blockedUserIds = [],
+  servers = [],
+  ranks = [],
   onOpenDm,
+  onStartCall,
+  onBlockChanged,
   onFriendshipAdded,
   onFriendshipAccepted,
   onFriendshipRemoved,
   onOpenMobileNav,
 }: FriendsViewProps) {
-  const [tab, setTab] = useState<'online' | 'all' | 'pending' | 'add'>('online');
+  const [tab, setTab] = useState<'online' | 'all' | 'offline' | 'pending' | 'blocked' | 'add'>('online');
   const [search, setSearch] = useState('');
   const [addUsername, setAddUsername] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -56,12 +70,21 @@ export function FriendsView({
   const visibleFriends = friendUsers
     .filter(({ user }) => {
       if (tab === 'online' && user.effectiveStatus === 'offline') return false;
+      if (tab === 'offline' && user.effectiveStatus !== 'offline') return false;
       if (search.trim()) {
-        return user.username.toLowerCase().includes(search.trim().toLowerCase());
+        const q = search.trim().toLowerCase();
+        return user.username.toLowerCase().includes(q) || user.nexoraId.toLowerCase().includes(q);
       }
       return true;
     })
     .sort((a, b) => a.user.username.localeCompare(b.user.username));
+
+  const blockedUsers = blockedUserIds
+    .map((id) => usersMap.get(id))
+    .filter((u): u is PublicUser => Boolean(u));
+
+  const getMutualServerCount = (otherId: string) =>
+    servers.filter((s) => s.memberIds.includes(currentUser.id) && s.memberIds.includes(otherId)).length;
 
   async function handleAddFriend(e: FormEvent) {
     e.preventDefault();
@@ -128,16 +151,25 @@ export function FriendsView({
     }
   }
 
+  async function handleBlockToggle(targetUserId: string, unblock: boolean) {
+    setBusyId(targetUserId);
+    try {
+      const res = unblock ? await api.unblockUser(targetUserId) : await api.blockUser(targetUserId);
+      onBlockChanged?.(res.blockedUserIds);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <div className="flex-1 flex flex-col min-w-0 bg-[#1B1C21]">
-      {/* Header Bar */}
       <header className="h-[52px] shrink-0 px-4 flex items-center justify-between gap-3 border-b border-white/[0.06] bg-[#1B1C21]">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={onOpenMobileNav}
             aria-label="Open navigation"
-            className="lg:hidden p-2 -ml-1 rounded-lg text-zinc-300 hover:bg-white/5 cursor-pointer"
+            className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center -ml-2 rounded-lg text-zinc-300 hover:bg-white/5 cursor-pointer"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -146,46 +178,39 @@ export function FriendsView({
             <span>Friends</span>
           </div>
 
-          <div className="hidden sm:flex items-center gap-1 ml-2 pl-3 border-l border-white/10">
-            <button
-              type="button"
-              onClick={() => setTab('online')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                tab === 'online' ? 'bg-[#2A2D35] text-white' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Online
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('all')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                tab === 'all' ? 'bg-[#2A2D35] text-white' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              All
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('pending')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap flex items-center gap-1.5 cursor-pointer transition-colors ${
-                tab === 'pending' ? 'bg-[#2A2D35] text-white' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <span>Pending</span>
-              {incomingCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-[#6D5DF6] text-white text-[10px] font-mono-tabular">
-                  {incomingCount}
-                </span>
-              )}
-            </button>
+          <div className="hidden md:flex items-center gap-1 ml-2 pl-3 border-l border-white/10">
+            {(
+              [
+                { id: 'online', label: 'Online' },
+                { id: 'all', label: 'All' },
+                { id: 'offline', label: 'Offline' },
+                { id: 'pending', label: 'Pending' },
+                { id: 'blocked', label: 'Blocked' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  tab === item.id ? 'bg-[#2A2D35] text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <span>{item.label}</span>
+                {item.id === 'pending' && incomingCount > 0 && (
+                  <span className="px-1.5 rounded bg-[#6D5DF6] text-white text-[10px] font-mono tabular-nums">
+                    {incomingCount}
+                  </span>
+                )}
+              </button>
+            ))}
           </div>
         </div>
 
         <button
           type="button"
           onClick={() => setTab('add')}
-          className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer transition-colors ${
+          className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer transition-colors ${
             tab === 'add'
               ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/30'
               : 'bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white'
@@ -196,20 +221,19 @@ export function FriendsView({
         </button>
       </header>
 
-      {/* Mobile Tab Strip */}
-      <div className="sm:hidden flex items-center gap-1 px-3 py-2 border-b border-white/[0.06] bg-[#18191D]">
-        {(['online', 'all', 'pending'] as const).map((t) => (
+      <div className="md:hidden flex items-center gap-1 px-3 py-2 border-b border-white/[0.06] bg-[#18191D] overflow-x-auto">
+        {(['online', 'all', 'offline', 'pending', 'blocked'] as const).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTab(t)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize flex items-center gap-1.5 cursor-pointer ${
+            className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium capitalize flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               tab === t ? 'bg-[#2A2D35] text-white' : 'text-zinc-400'
             }`}
           >
             <span>{t}</span>
             {t === 'pending' && incomingCount > 0 && (
-              <span className="px-1.5 rounded-full bg-[#6D5DF6] text-white text-[10px] font-mono-tabular">
+              <span className="px-1.5 rounded bg-[#6D5DF6] text-white text-[10px] font-mono tabular-nums">
                 {incomingCount}
               </span>
             )}
@@ -217,13 +241,14 @@ export function FriendsView({
         ))}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-5 sm:p-6">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         {tab === 'add' ? (
           <div className="max-w-xl space-y-5">
             <div>
-              <h2 className="font-display text-lg font-bold text-white">Add Friend</h2>
+              <h2 className="font-display text-lg font-bold text-white">Add Friend by Username or NEXORA ID</h2>
               <p className="text-sm text-zinc-400 mt-1">
-                Connect with people by entering their exact NEXORA CHAT username.
+                Enter your friend&apos;s exact username or their NEXORA ID (e.g. NXR-12345). Your NEXORA ID is{' '}
+                <strong className="text-[#22D3EE] font-mono">{currentUser.nexoraId}</strong>.
               </p>
             </div>
 
@@ -234,13 +259,13 @@ export function FriendsView({
                   required
                   value={addUsername}
                   onChange={(e) => setAddUsername(e.target.value)}
-                  placeholder="Enter a username (e.g. alex_morgan)"
-                  className="flex-1 px-4 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#6D5DF6]"
+                  placeholder="Enter username or NXR-XXXXX"
+                  className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#6D5DF6]"
                 />
                 <button
                   type="submit"
                   disabled={addLoading}
-                  className="px-5 py-2.5 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-sm font-medium flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-60"
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-sm font-medium flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-60"
                 >
                   {addLoading && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>Send Friend Request</span>
@@ -259,9 +284,43 @@ export function FriendsView({
               )}
             </form>
           </div>
+        ) : tab === 'blocked' ? (
+          <div className="max-w-2xl space-y-4">
+            <div className="text-xs font-medium text-zinc-400 font-mono tabular-nums">
+              Blocked Users — {blockedUsers.length}
+            </div>
+            {blockedUsers.length === 0 ? (
+              <div className="py-16 text-center text-xs text-zinc-500">
+                You have not blocked any accounts.
+              </div>
+            ) : (
+              <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+                {blockedUsers.map((bu) => (
+                  <div key={bu.id} className="py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Avatar src={bu.avatarUrl} username={bu.username} size="md" />
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-white truncate">{bu.username}</div>
+                        <div className="text-xs text-zinc-500 font-mono">{bu.nexoraId}</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busyId === bu.id}
+                      onClick={() => void handleBlockToggle(bu.id, true)}
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#262830] hover:bg-[#31343F] text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ShieldOff className="w-3.5 h-3.5" />
+                      <span>Unblock</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         ) : tab === 'pending' ? (
           <div className="max-w-2xl space-y-4">
-            <div className="text-xs font-medium text-zinc-400 font-mono-tabular">
+            <div className="text-xs font-medium text-zinc-400 font-mono tabular-nums">
               Pending Requests — {pending.length}
             </div>
             {pending.length === 0 ? (
@@ -279,10 +338,7 @@ export function FriendsView({
                   const other = usersMap.get(otherId);
                   if (!other) return null;
                   return (
-                    <div
-                      key={fr.id}
-                      className="py-3.5 flex items-center justify-between gap-3"
-                    >
+                    <div key={fr.id} className="py-3.5 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <Avatar
                           src={other.avatarUrl}
@@ -293,8 +349,9 @@ export function FriendsView({
                           decoration={other.avatarDecoration}
                         />
                         <div className="min-w-0">
-                          <div className="text-sm font-semibold text-white truncate">
-                            {other.username}
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-white truncate">{other.username}</span>
+                            <span className="text-[11px] font-mono text-zinc-500">{other.nexoraId}</span>
                           </div>
                           <div className="text-xs text-zinc-400">
                             {isIncoming ? 'Incoming Friend Request' : 'Outgoing Friend Request'}
@@ -309,7 +366,7 @@ export function FriendsView({
                             disabled={busyId === fr.id}
                             onClick={() => handleAccept(fr.id)}
                             aria-label="Accept request"
-                            className="p-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 cursor-pointer"
+                            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 cursor-pointer"
                           >
                             <Check className="w-4 h-4" />
                           </button>
@@ -319,7 +376,7 @@ export function FriendsView({
                           disabled={busyId === fr.id}
                           onClick={() => handleReject(fr.id)}
                           aria-label={isIncoming ? 'Reject request' : 'Cancel request'}
-                          className="p-2 rounded-xl bg-white/5 hover:bg-rose-500/20 text-zinc-300 hover:text-rose-300 cursor-pointer"
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/5 hover:bg-rose-500/20 text-zinc-300 hover:text-rose-300 cursor-pointer"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -338,13 +395,13 @@ export function FriendsView({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search friends..."
-                className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111214] border border-white/[0.08] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#6D5DF6]"
+                placeholder="Search friends by username or NEXORA ID..."
+                className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl bg-[#111214] border border-white/[0.08] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#6D5DF6]"
               />
             </div>
 
-            <div className="text-xs font-medium text-zinc-400 font-mono-tabular">
-              {tab === 'online' ? 'Online' : 'All Friends'} — {visibleFriends.length}
+            <div className="text-xs font-medium text-zinc-400 font-mono tabular-nums">
+              {tab === 'online' ? 'Online' : tab === 'offline' ? 'Offline' : 'All Friends'} — {visibleFriends.length}
             </div>
 
             {visibleFriends.length === 0 ? (
@@ -352,69 +409,107 @@ export function FriendsView({
                 <p className="text-sm font-medium text-zinc-300">
                   {tab === 'online'
                     ? 'No friends are online right now.'
+                    : tab === 'offline'
+                    ? 'No offline friends.'
                     : 'No friends yet.'}
                 </p>
                 <p className="text-xs text-zinc-500">
-                  Add someone by username to start private one-to-one messaging.
+                  Add someone by username or NEXORA ID to start private messaging and calls.
                 </p>
                 <button
                   type="button"
                   onClick={() => setTab('add')}
-                  className="px-4 py-2 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-xs font-medium cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-xs font-medium cursor-pointer"
                 >
                   Add a Friend
                 </button>
               </div>
             ) : (
               <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
-                {visibleFriends.map(({ friendship, user }) => (
-                  <div
-                    key={friendship.id}
-                    className="py-3 flex items-center justify-between gap-3 hover:bg-white/[0.02] px-2 -mx-2 rounded-xl transition-colors"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Avatar
-                        src={user.avatarUrl}
-                        username={user.username}
-                        size="md"
-                        status={user.effectiveStatus}
-                        showStatus
-                        decoration={user.avatarDecoration}
-                      />
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-white truncate">
-                          {user.username}
-                        </div>
-                        <div className="text-xs text-zinc-400 truncate">
-                          {user.bio
-                            ? `${STATUS_LABELS[user.effectiveStatus]} · ${user.bio}`
-                            : STATUS_LABELS[user.effectiveStatus]}
+                {visibleFriends.map(({ friendship, user }) => {
+                  const mutualCount = getMutualServerCount(user.id);
+                  return (
+                    <div
+                      key={friendship.id}
+                      className="py-3 flex items-center justify-between gap-3 hover:bg-white/[0.02] px-2 -mx-2 rounded-xl transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Avatar
+                          src={user.avatarUrl}
+                          username={user.username}
+                          size="md"
+                          status={user.effectiveStatus}
+                          showStatus
+                          decoration={user.avatarDecoration}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <NameText username={user.username} effect={user.nameEffect} className="text-sm font-semibold truncate" />
+                            <RankBadges rankIds={user.rankIds} ranks={ranks} maxCount={2} />
+                          </div>
+                          <div className="text-xs text-zinc-400 truncate">
+                            {STATUS_LABELS[user.effectiveStatus]}
+                            {user.activityStatus ? ` · ${user.activityStatus.type}: ${user.activityStatus.label}` : ''}
+                            {mutualCount > 0 ? ` · ${mutualCount} mutual server${mutualCount > 1 ? 's' : ''}` : ''}
+                            {user.effectiveStatus === 'offline' && user.lastActiveAt
+                              ? ` · Last seen ${new Date(user.lastActiveAt).toLocaleDateString()}`
+                              : ''}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleMessageFriend(user)}
-                        disabled={busyId === user.id}
-                        title="Send Direct Message"
-                        className="p-2 rounded-xl bg-[#212329] hover:bg-[#2A2D35] text-zinc-200 cursor-pointer"
-                      >
-                        <MessageSquare className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveFriend(user.id, friendship.id)}
-                        disabled={busyId === friendship.id}
-                        title="Remove Friend"
-                        className="p-2 rounded-xl bg-[#212329] hover:bg-rose-500/20 text-zinc-400 hover:text-rose-300 cursor-pointer"
-                      >
-                        <UserMinus className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleMessageFriend(user)}
+                          disabled={busyId === user.id}
+                          title="Send Direct Message"
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-[#212329] hover:bg-[#2A2D35] text-zinc-200 cursor-pointer"
+                        >
+                          <MessageSquare className="w-4 h-4" />
+                        </button>
+                        {onStartCall && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onStartCall(user, 'audio')}
+                              title="Voice Call"
+                              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-[#212329] hover:bg-emerald-600/25 text-zinc-200 hover:text-emerald-300 cursor-pointer"
+                            >
+                              <Phone className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onStartCall(user, 'video')}
+                              title="Video Call"
+                              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-[#212329] hover:bg-[#6D5DF6]/30 text-zinc-200 hover:text-white cursor-pointer"
+                            >
+                              <Video className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveFriend(user.id, friendship.id)}
+                          disabled={busyId === friendship.id}
+                          title="Remove Friend"
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-[#212329] hover:bg-rose-500/20 text-zinc-400 hover:text-rose-300 cursor-pointer"
+                        >
+                          <UserMinus className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleBlockToggle(user.id, false)}
+                          disabled={busyId === user.id}
+                          title="Block User"
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-[#212329] hover:bg-rose-500/20 text-zinc-500 hover:text-rose-300 cursor-pointer"
+                        >
+                          <Ban className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

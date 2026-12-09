@@ -5,25 +5,39 @@ import {
   Copy,
   Download,
   FolderPlus,
+  Link2,
   Loader2,
+  QrCode,
   Rocket,
   Shield,
   Sparkles,
+  Trash2,
   Upload,
   Users,
   X,
 } from 'lucide-react';
 import { api, readFileAsDataUrl, SERVER_COLOR_PALETTE } from '../lib/api';
+import { generateIdentityMatrix } from '../lib/qrCode';
 import type {
   ChannelCategoryRecord,
   ChannelRecord,
   PublicUser,
   ReactionRoleBinding,
+  ServerCategory,
+  ServerInviteRecord,
   ServerPermissionFlag,
   ServerRecord,
   ServerRoleRecord,
 } from '../types';
 import { Avatar } from './Avatar';
+
+const SERVER_CATEGORIES: ServerCategory[] = [
+  'Community',
+  'Gaming',
+  'Education',
+  'Technology',
+  'Art & Design',
+];
 
 const PERMISSION_FLAGS: { key: ServerPermissionFlag; label: string }[] = [
   { key: 'send_messages', label: 'Send Messages' },
@@ -67,16 +81,28 @@ export function ServerStudioModal({
   onRoleAdded,
   onReactionRoleAdded,
 }: ServerStudioModalProps) {
-  const [tab, setTab] = useState<'studio' | 'categories' | 'roles' | 'moderation' | 'analytics'>(
+  const [tab, setTab] = useState<'studio' | 'invites' | 'categories' | 'roles' | 'moderation' | 'analytics'>(
     'studio'
   );
   const [name, setName] = useState(server.name);
+  const [category, setCategory] = useState<ServerCategory>(server.category || 'Community');
+  const [description, setDescription] = useState(server.description || '');
   const [slug, setSlug] = useState(server.slug || '');
   const [themeAccent, setThemeAccent] = useState(server.themeAccent || server.iconColor);
   const [welcomeMessage, setWelcomeMessage] = useState(server.welcomeMessage || '');
+  const [rulesText, setRulesText] = useState((server.rules || []).join('\n'));
+  const [requireRulesAcceptance, setRequireRulesAcceptance] = useState(
+    Boolean(server.requireRulesAcceptance)
+  );
   const [bannerPreview, setBannerPreview] = useState<string | null>(server.bannerUrl || null);
   const [pendingBannerUrl, setPendingBannerUrl] = useState<string | null>(null);
   const [keywordsText, setKeywordsText] = useState((server.autoModKeywords || []).join(', '));
+
+  const [invites, setInvites] = useState<ServerInviteRecord[]>([]);
+  const [loadingInvites, setLoadingInvites] = useState(false);
+  const [inviteMaxUses, setInviteMaxUses] = useState<string>('');
+  const [inviteExpiryHours, setInviteExpiryHours] = useState<string>('24');
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   const [newCatName, setNewCatName] = useState('');
   const [roleName, setRoleName] = useState('');
@@ -102,11 +128,19 @@ export function ServerStudioModal({
   const boostPct = Math.min(100, Math.round((server.boostCount / nextBoostTarget) * 100));
 
   useEffect(() => {
-    if (tab !== 'analytics') return;
-    api
-      .getServerAnalytics(server.id)
-      .then((res) => setAnalytics(res.analytics))
-      .catch(() => {});
+    if (tab === 'analytics') {
+      api
+        .getServerAnalytics(server.id)
+        .then((res) => setAnalytics(res.analytics))
+        .catch(() => {});
+    } else if (tab === 'invites') {
+      setLoadingInvites(true);
+      api
+        .getServerInvites(server.id)
+        .then((res) => setInvites(res.invites))
+        .catch(() => {})
+        .finally(() => setLoadingInvites(false));
+    }
   }, [tab, server.id]);
 
   async function handleBannerUpload(e: ChangeEvent<HTMLInputElement>) {
@@ -129,11 +163,19 @@ export function ServerStudioModal({
     setNotice(null);
     setLoading(true);
     try {
+      const rules = rulesText
+        .split('\n')
+        .map((r) => r.trim())
+        .filter(Boolean);
       const res = await api.updateServer(server.id, {
         name,
+        category,
+        description: description.trim(),
         slug: slug.trim() || null,
         themeAccent,
         welcomeMessage,
+        rules,
+        requireRulesAcceptance,
         bannerUrl: pendingBannerUrl ?? bannerPreview,
         autoModKeywords: keywordsText
           .split(',')
@@ -146,6 +188,35 @@ export function ServerStudioModal({
       setError(err instanceof Error ? err.message : 'Unable to save studio changes.');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleCreateCustomInvite(e: FormEvent) {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    try {
+      const maxUsesNum = inviteMaxUses.trim() ? Number(inviteMaxUses.trim()) : null;
+      const expiryNum = inviteExpiryHours.trim() ? Number(inviteExpiryHours.trim()) : null;
+      const res = await api.createServerInvite(server.id, {
+        maxUses: maxUsesNum && maxUsesNum > 0 ? maxUsesNum : null,
+        expiresInHours: expiryNum && expiryNum > 0 ? expiryNum : null,
+      });
+      setInvites((prev) => [res.invite, ...prev]);
+      setNotice(`Created custom invite code ${res.invite.code}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create custom invite.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeleteInvite(inviteId: string) {
+    try {
+      await api.deleteServerInvite(server.id, inviteId);
+      setInvites((prev) => prev.filter((i) => i.id !== inviteId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete invite.');
     }
   }
 
@@ -317,7 +388,8 @@ export function ServerStudioModal({
         {/* Sub-nav Tabs */}
         <div className="px-6 pt-3 border-b border-white/[0.06] flex items-center gap-2 overflow-x-auto">
           {[
-            { id: 'studio', label: 'Appearance & Boost', icon: Sparkles },
+            { id: 'studio', label: 'Appearance & Rules', icon: Sparkles },
+            { id: 'invites', label: 'Invites & QR', icon: Link2 },
             { id: 'categories', label: 'Categories', icon: FolderPlus },
             { id: 'roles', label: 'Roles & Reaction Roles', icon: Shield },
             { id: 'moderation', label: 'Members & Auto-Mod', icon: Users },
@@ -479,6 +551,36 @@ export function ServerStudioModal({
                   </div>
                 </div>
 
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-zinc-300">Category</label>
+                    <select
+                      disabled={!isOwner}
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value as ServerCategory)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs text-white disabled:opacity-60"
+                    >
+                      {SERVER_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-zinc-300">Public Description</label>
+                    <input
+                      type="text"
+                      maxLength={140}
+                      disabled={!isOwner}
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="Summarize what members will find here"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs text-white disabled:opacity-60"
+                    />
+                  </div>
+                </div>
+
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-zinc-300">
                     Welcome Message Designer
@@ -493,6 +595,30 @@ export function ServerStudioModal({
                   />
                 </div>
 
+                <div className="p-4 rounded-2xl bg-[#111214] border border-white/[0.06] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white">Server Rules & Verification</span>
+                    <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={!isOwner}
+                        checked={requireRulesAcceptance}
+                        onChange={(e) => setRequireRulesAcceptance(e.target.checked)}
+                        className="accent-[#6D5DF6]"
+                      />
+                      <span>Require rule acceptance before chatting</span>
+                    </label>
+                  </div>
+                  <textarea
+                    rows={3}
+                    disabled={!isOwner}
+                    value={rulesText}
+                    onChange={(e) => setRulesText(e.target.value)}
+                    placeholder="One rule per line (e.g.&#10;1. Be respectful to everyone&#10;2. No spam or self-promotion)"
+                    className="w-full px-3 py-2 rounded-xl bg-[#18191D] border border-white/10 text-xs text-white resize-none disabled:opacity-60"
+                  />
+                </div>
+
                 {isOwner && (
                   <div className="flex justify-end">
                     <button
@@ -501,11 +627,155 @@ export function ServerStudioModal({
                       className="px-5 py-2.5 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
                     >
                       {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>Save Studio Appearance</span>
+                      <span>Save Studio Appearance & Rules</span>
                     </button>
                   </div>
                 )}
               </form>
+            </div>
+          )}
+
+          {tab === 'invites' && (
+            <div className="space-y-5">
+              {/* Primary Invite + QR */}
+              <div className="p-4 rounded-2xl bg-[#111214] border border-white/[0.06] flex flex-col sm:flex-row items-center gap-4 justify-between">
+                <div className="space-y-1.5 flex-1">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#22D3EE]">
+                    <QrCode className="w-4 h-4" />
+                    <span>Primary Server Invite Code</span>
+                  </div>
+                  <div className="text-lg font-mono-tabular font-bold text-white tracking-wider">
+                    {server.inviteCode}
+                  </div>
+                  <p className="text-xs text-zinc-400">
+                    Members can paste this code in “Add a Server → Invite Code” to join immediately.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(server.inviteCode);
+                      setCopiedCode(server.inviteCode);
+                      setTimeout(() => setCopiedCode(null), 1500);
+                    }}
+                    className="mt-1 px-3.5 py-2 rounded-xl bg-[#262830] hover:bg-[#31343E] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {copiedCode === server.inviteCode ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedCode === server.inviteCode ? 'Copied' : 'Copy Code'}</span>
+                  </button>
+                </div>
+                <div className="w-28 h-28 p-2 rounded-xl bg-white shrink-0">
+                  {(() => {
+                    const mat = generateIdentityMatrix(server.inviteCode, 21);
+                    return (
+                      <svg viewBox={`0 0 ${mat.length} ${mat.length}`} className="w-full h-full">
+                        {mat.map((row, r) =>
+                          row.map((f, c) =>
+                            f ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#111214" /> : null
+                          )
+                        )}
+                      </svg>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              {isOwner && (
+                <form
+                  onSubmit={handleCreateCustomInvite}
+                  className="p-4 rounded-2xl bg-[#111214] border border-white/[0.06] space-y-3"
+                >
+                  <div className="text-xs font-semibold text-white">Create Custom Expiring Invite</div>
+                  <div className="grid sm:grid-cols-3 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-zinc-400">Max Uses (optional)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={inviteMaxUses}
+                        onChange={(e) => setInviteMaxUses(e.target.value)}
+                        placeholder="Unlimited"
+                        className="w-full px-3 py-2 rounded-xl bg-[#18191D] border border-white/10 text-xs text-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-zinc-400">Expires After</label>
+                      <select
+                        value={inviteExpiryHours}
+                        onChange={(e) => setInviteExpiryHours(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-[#18191D] border border-white/10 text-xs text-white"
+                      >
+                        <option value="1">1 Hour</option>
+                        <option value="24">24 Hours</option>
+                        <option value="168">7 Days</option>
+                        <option value="">Never</option>
+                      </select>
+                    </div>
+                    <div className="flex items-end">
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="w-full py-2 px-4 rounded-xl bg-[#6D5DF6] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Generate Invite
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              <div className="rounded-xl bg-[#111214] border border-white/[0.06] divide-y divide-white/[0.05]">
+                {loadingInvites ? (
+                  <div className="p-4 text-xs text-zinc-500">Loading invites...</div>
+                ) : invites.length === 0 ? (
+                  <div className="p-4 text-xs text-zinc-500">No custom timed invites created yet.</div>
+                ) : (
+                  invites.map((inv) => (
+                    <div key={inv.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-mono-tabular font-bold text-[#8E82FF]">{inv.code}</div>
+                        <div className="text-[11px] text-zinc-400 tabular-nums">
+                          Uses: {inv.uses}
+                          {inv.maxUses ? ` / ${inv.maxUses}` : ' / ∞'} ·{' '}
+                          {inv.expiresAt
+                            ? `Expires ${new Date(inv.expiresAt).toLocaleString()}`
+                            : 'Never expires'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(inv.code);
+                            setCopiedCode(inv.code);
+                            setTimeout(() => setCopiedCode(null), 1400);
+                          }}
+                          className="p-1.5 rounded-lg bg-[#18191D] text-zinc-300 hover:text-white cursor-pointer"
+                        >
+                          {copiedCode === inv.code ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        {isOwner && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteInvite(inv.id)}
+                            className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           )}
 

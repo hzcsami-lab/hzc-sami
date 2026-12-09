@@ -18,6 +18,7 @@ import {
   checkAutoModKeywords,
   computeEffectiveEntitlements,
   computeLevelFromXp,
+  DEFAULT_PRIVACY_SETTINGS,
   formatNexoraId,
   getUserMaxUploadBytes,
   isNitroActive,
@@ -32,12 +33,14 @@ import {
   type DatabaseSchema,
   type StoredUser,
 } from './nexoraCore.ts';
+import { getActiveEmergencyAlertsForUser, getVisibleStoriesForUser } from './nexoraRoutesExtended.ts';
 import {
   appendAuditLog,
   appendSecurityLog,
   authenticateRequest,
   buildPublicUsersForWorkspace,
   CALL_STORE,
+  createUserNotification,
   getAccessibleServerIds,
   getTargetRecipientIds,
   GLOBAL_RATE_LIMITER,
@@ -58,7 +61,7 @@ import {
   verifyTotpCode,
 } from './totp.ts';
 
-const ALLOWED_MIME_MAP: Record<string, { ext: string; kind: 'image' | 'audio' | 'file' }> = {
+const ALLOWED_MIME_MAP: Record<string, { ext: string; kind: 'image' | 'audio' | 'file' | 'video' }> = {
   'image/png': { ext: 'png', kind: 'image' },
   'image/jpeg': { ext: 'jpg', kind: 'image' },
   'image/jpg': { ext: 'jpg', kind: 'image' },
@@ -69,6 +72,8 @@ const ALLOWED_MIME_MAP: Record<string, { ext: string; kind: 'image' | 'audio' | 
   'audio/mpeg': { ext: 'mp3', kind: 'audio' },
   'audio/mp4': { ext: 'm4a', kind: 'audio' },
   'audio/wav': { ext: 'wav', kind: 'audio' },
+  'video/mp4': { ext: 'mp4', kind: 'video' },
+  'video/webm': { ext: 'webm', kind: 'video' },
   'application/pdf': { ext: 'pdf', kind: 'file' },
   'text/plain': { ext: 'txt', kind: 'file' },
   'application/zip': { ext: 'zip', kind: 'file' },
@@ -475,18 +480,24 @@ export async function handleCoreRoutes(
     return { status: 200, body: { ok: true }, clearCookie: true };
   }
 
+  // Allow public extended routes through without forcing 401 in handleCoreRoutes
+  if (pathname === '/api/apk/latest' || pathname.startsWith('/api/auth/password-reset/')) {
+    return null;
+  }
+
   // All subsequent Core routes require authentication
   const auth = await authenticateRequest(req, adapter);
   if (!auth) {
     return jsonRes(401, { error: 'Authentication required. Please sign in.' });
   }
   const currentUser = auth.user;
+  currentUser.lastActiveAt = new Date().toISOString();
   const onlineIds = adapter.getOnlineUserIds();
   onlineIds.add(currentUser.id);
   const isOwner = isVerifiedOwnerAccount(db, currentUser);
 
   if (pathname === '/api/auth/me' && method === 'GET') {
-    return jsonRes(200, { user: toPublicUser(db, currentUser, onlineIds) });
+    return jsonRes(200, { user: toPublicUser(db, currentUser, onlineIds, true) });
   }
 
   // Phase 13: User Security (2FA, Active Sessions, Login History)
@@ -581,9 +592,9 @@ export async function handleCoreRoutes(
     }
     const mime = match[1].toLowerCase();
     const mimeMeta = ALLOWED_MIME_MAP[mime];
-    if (!mimeMeta) {
+    if (!mimeMeta || (mimeMeta.kind === 'video' && purpose !== 'story')) {
       return jsonRes(400, {
-        error: 'Unsupported file type. Allowed: PNG, JPG, WEBP, GIF, WEBM/OGG/MP3/WAV/M4A audio, PDF, TXT, ZIP, JSON.',
+        error: 'Unsupported file type. Allowed: PNG, JPG, WEBP, GIF, WEBM/OGG/MP3/WAV/M4A audio, PDF, TXT, ZIP, JSON (MP4/WEBM video allowed for Stories).',
       });
     }
 
@@ -741,9 +752,11 @@ export async function handleCoreRoutes(
       dnd: false,
       soundEnabled: true,
       mutedTargetIds: [],
+      browserPushEnabled: false,
     };
     if (typeof body.dnd === 'boolean') existing.dnd = body.dnd;
     if (typeof body.soundEnabled === 'boolean') existing.soundEnabled = body.soundEnabled;
+    if (typeof body.browserPushEnabled === 'boolean') existing.browserPushEnabled = body.browserPushEnabled;
     if (typeof body.toggleMuteTargetId === 'string') {
       const tid = body.toggleMuteTargetId;
       if (existing.mutedTargetIds.includes(tid)) {
@@ -777,6 +790,7 @@ export async function handleCoreRoutes(
       dnd: false,
       soundEnabled: true,
       mutedTargetIds: [],
+      browserPushEnabled: false,
     };
 
     const userReads = db.readTimestamps[currentUser.id] || {};
@@ -804,7 +818,20 @@ export async function handleCoreRoutes(
     }
 
     return jsonRes(200, {
-      user: toPublicUser(db, currentUser, onlineIds),
+      user: toPublicUser(db, currentUser, onlineIds, true),
+      wallet: {
+        balanceBdt: currentUser.balanceBdt || 0,
+        totalCreditedBdt: currentUser.totalCreditedBdt || 0,
+        totalSpentBdt: currentUser.totalSpentBdt || 0,
+      },
+      privacySettings: currentUser.privacySettings ?? { ...DEFAULT_PRIVACY_SETTINGS },
+      ranks: db.ranks,
+      notifications: db.notifications.filter((n) => n.userId === currentUser.id).slice(0, 80),
+      emergencyAlerts: getActiveEmergencyAlertsForUser(db, currentUser.id),
+      stories: getVisibleStoriesForUser(db, currentUser.id),
+      customEmojis: db.customEmojis,
+      customStickers: db.customStickers,
+      apkRelease: db.apkRelease ?? null,
       servers: userServers,
       channels: userChannels,
       categories: userCategories,
@@ -1173,6 +1200,13 @@ export async function handleCoreRoutes(
         if (timeoutIso && new Date(timeoutIso).getTime() > Date.now()) {
           return jsonRes(403, { error: `You are timed out in this server until ${new Date(timeoutIso).toLocaleTimeString()}.` });
         }
+        if (
+          srv.requireRulesAcceptance &&
+          srv.ownerId !== currentUser.id &&
+          !(srv.acceptedRulesUserIds || []).includes(currentUser.id)
+        ) {
+          return jsonRes(403, { error: 'Please accept the server rules before sending messages here.' });
+        }
         const chn = db.channels.find((c) => c.id === targetId);
         if (chn?.permission === 'owner_only' && srv.ownerId !== currentUser.id) {
           return jsonRes(403, { error: 'Only the server owner can post in this channel.' });
@@ -1306,11 +1340,42 @@ export async function handleCoreRoutes(
 
       if (!db.readTimestamps[currentUser.id]) db.readTimestamps[currentUser.id] = {};
       db.readTimestamps[currentUser.id][targetId] = now;
-      await adapter.saveDb(db);
 
       const recipients = getTargetRecipientIds(db, targetType, targetId).filter(
         (uid) => !getBlockedSet(db, uid).has(currentUser.id)
       );
+
+      // Persistent notifications for DMs & @username mentions
+      if (targetType === 'dm') {
+        const peerIds = recipients.filter((id) => id !== currentUser.id);
+        if (peerIds.length > 0) {
+          createUserNotification(db, adapter, peerIds, {
+            kind: 'dm',
+            title: `Message from ${currentUser.username}`,
+            body: content ? content.slice(0, 100) : '[Attachment]',
+            linkSpace: 'home',
+            linkTargetId: targetId,
+          });
+        }
+      } else if (content.includes('@')) {
+        const mentionIds = recipients.filter((uid) => {
+          if (uid === currentUser.id) return false;
+          const u = db.users.find((x) => x.id === uid);
+          return u && content.toLowerCase().includes(`@${u.username.toLowerCase()}`);
+        });
+        if (mentionIds.length > 0) {
+          createUserNotification(db, adapter, mentionIds, {
+            kind: 'mention',
+            title: `${currentUser.username} mentioned you`,
+            body: content.slice(0, 100),
+            linkSpace: access.server?.id || 'home',
+            linkTargetId: targetId,
+          });
+        }
+      }
+
+      await adapter.saveDb(db);
+
       adapter.broadcastToUsers(recipients, {
         type: 'message:created',
         message,
@@ -1536,6 +1601,19 @@ export async function handleCoreRoutes(
       return jsonRes(403, { error: 'Cannot send friend request due to block settings.' });
     }
 
+    const scope = target.privacySettings?.friendRequestScope || 'everyone';
+    if (scope === 'none') {
+      return jsonRes(403, { error: `${target.username} is not accepting friend requests.` });
+    }
+    if (scope === 'server_members') {
+      const sharesServer = db.servers.some(
+        (s) => s.memberIds.includes(currentUser.id) && s.memberIds.includes(target.id)
+      );
+      if (!sharesServer) {
+        return jsonRes(403, { error: `${target.username} only accepts friend requests from shared server members.` });
+      }
+    }
+
     const existing = db.friendships.find(
       (f) =>
         (f.requesterId === currentUser.id && f.recipientId === target.id) ||
@@ -1548,6 +1626,12 @@ export async function handleCoreRoutes(
       if (existing.recipientId === currentUser.id) {
         existing.status = 'accepted';
         const thread = createDmPair(db, currentUser.id, target.id, adapter);
+        createUserNotification(db, adapter, [target.id], {
+          kind: 'friend_request',
+          title: 'Friend Request Accepted',
+          body: `${currentUser.username} accepted your friend request.`,
+          linkSpace: 'home',
+        });
         await adapter.saveDb(db);
         const pubCur = toPublicUser(db, currentUser, onlineIds);
         const pubTarget = toPublicUser(db, target, onlineIds);
@@ -1570,6 +1654,12 @@ export async function handleCoreRoutes(
       createdAt: new Date().toISOString(),
     };
     db.friendships.push(friendship);
+    createUserNotification(db, adapter, [target.id], {
+      kind: 'friend_request',
+      title: 'New Friend Request',
+      body: `${currentUser.username} (${currentUser.nexoraId}) sent you a friend request.`,
+      linkSpace: 'home',
+    });
     await adapter.saveDb(db);
     const pubCur = toPublicUser(db, currentUser, onlineIds);
     const pubTarget = toPublicUser(db, target, onlineIds);
@@ -1588,6 +1678,12 @@ export async function handleCoreRoutes(
     if (!fr) return jsonRes(404, { error: 'Friend request not found.' });
     fr.status = 'accepted';
     const dmThread = createDmPair(db, fr.requesterId, fr.recipientId, adapter);
+    createUserNotification(db, adapter, [fr.requesterId], {
+      kind: 'friend_request',
+      title: 'Friend Request Accepted',
+      body: `${currentUser.username} accepted your friend request.`,
+      linkSpace: 'home',
+    });
     await adapter.saveDb(db);
     const requester = db.users.find((u) => u.id === fr.requesterId);
     if (requester) {
@@ -1646,6 +1742,29 @@ export async function handleCoreRoutes(
     }
     if (isBlockedBetween(db, currentUser.id, target.id)) {
       return jsonRes(403, { error: 'Cannot message a blocked user.' });
+    }
+    const existingDm = db.dmThreads.find(
+      (d) => d.participantIds.includes(currentUser.id) && d.participantIds.includes(target.id)
+    );
+    if (!existingDm) {
+      const dmScope = target.privacySettings?.dmScope || 'everyone';
+      const isFriend = db.friendships.some(
+        (f) =>
+          f.status === 'accepted' &&
+          ((f.requesterId === currentUser.id && f.recipientId === target.id) ||
+            (f.requesterId === target.id && f.recipientId === currentUser.id))
+      );
+      if (dmScope === 'friends' && !isFriend) {
+        return jsonRes(403, { error: `${target.username} only accepts Direct Messages from friends.` });
+      }
+      if (dmScope === 'server_members' && !isFriend) {
+        const sharesServer = db.servers.some(
+          (s) => s.memberIds.includes(currentUser.id) && s.memberIds.includes(target.id)
+        );
+        if (!sharesServer) {
+          return jsonRes(403, { error: `${target.username} only accepts DMs from friends or shared server members.` });
+        }
+      }
     }
     const thread = createDmPair(db, currentUser.id, target.id, adapter);
     await adapter.saveDb(db);

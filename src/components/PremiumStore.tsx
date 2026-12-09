@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
+  Coins,
   Crown,
   Loader2,
   Menu,
@@ -145,6 +146,22 @@ export function PremiumStore({
     }
   }
 
+  async function handleBuyWithBalance(prod: StoreProductRecord) {
+    setBusyId(prod.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.purchaseWithBalance(prod.id);
+      onUserUpdated(res.user);
+      setNotice(`Purchased "${prod.title}" using Internal Balance! Remaining balance: ৳${res.wallet.balanceBdt}.`);
+      await loadCatalog();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to complete purchase with balance.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   function openBkashCheckout(prod: StoreProductRecord) {
     setBkashProduct(prod);
     setSenderNumber('');
@@ -165,6 +182,8 @@ export function PremiumStore({
           ? 'nitro'
           : bkashProduct.category === 'boost_packs'
           ? 'server_boost'
+          : bkashProduct.category === 'ranks'
+          ? 'rank'
           : 'store_product';
       const res = await api.submitBkashOrder({
         itemType,
@@ -260,9 +279,10 @@ export function PremiumStore({
             <button
               type="button"
               onClick={onOpenWallet}
-              className="px-3 py-1.5 rounded-xl bg-[#212329] border border-white/10 hover:border-white/25 text-xs font-medium text-zinc-200 cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-[#212329] border border-white/10 hover:border-white/25 text-xs font-medium text-zinc-200 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              Wallet & Orders
+              <Coins className="w-3.5 h-3.5 text-[#22D3EE]" />
+              <span className="font-mono tabular-nums">৳{overview?.balanceBdt ?? 0}</span>
             </button>
           )}
           <button
@@ -477,14 +497,26 @@ export function PremiumStore({
                             Owner Unlocked
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            disabled={outOfStock}
-                            onClick={() => openBkashCheckout(prod)}
-                            className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#6D5DF6] to-[#3B82F6] hover:opacity-95 text-white text-xs font-semibold cursor-pointer disabled:opacity-40"
-                          >
-                            {outOfStock ? 'Sold Out' : `Buy · ৳${prod.priceBdt}`}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            {(overview?.balanceBdt ?? 0) >= prod.priceBdt && !outOfStock && (
+                              <button
+                                type="button"
+                                disabled={busyId === prod.id}
+                                onClick={() => void handleBuyWithBalance(prod)}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-45"
+                              >
+                                {busyId === prod.id ? 'Buying...' : `Balance ৳${prod.priceBdt}`}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={outOfStock}
+                              onClick={() => openBkashCheckout(prod)}
+                              className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#6D5DF6] to-[#3B82F6] hover:opacity-95 text-white text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-40"
+                            >
+                              {outOfStock ? 'Sold Out' : `bKash · ৳${prod.priceBdt}`}
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>

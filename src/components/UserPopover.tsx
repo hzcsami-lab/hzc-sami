@@ -1,21 +1,34 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Ban,
   Check,
+  Clock,
   Copy,
   Crown,
   ExternalLink,
   Flag,
+  Gamepad2,
+  Link2,
   MessageSquare,
   Music,
+  Phone,
+  QrCode,
   ShieldCheck,
   UserCheck,
   UserPlus,
+  Video,
   X,
 } from 'lucide-react';
 import { api, PROFILE_THEMES } from '../lib/api';
-import type { DmThreadRecord, FriendshipRecord, PublicUser } from '../types';
-import { Avatar, NameText, STATUS_LABELS } from './Avatar';
+import { generateIdentityMatrix } from '../lib/qrCode';
+import type {
+  DmThreadRecord,
+  FriendshipRecord,
+  PublicProfileStory,
+  PublicUser,
+  RankDefinition,
+} from '../types';
+import { Avatar, NameText, RankBadges, STATUS_LABELS } from './Avatar';
 
 interface UserPopoverProps {
   targetUser: PublicUser;
@@ -23,6 +36,10 @@ interface UserPopoverProps {
   isServerOwner?: boolean;
   isBlocked?: boolean;
   friendship?: FriendshipRecord;
+  ranks?: RankDefinition[];
+  stories?: PublicProfileStory[];
+  onOpenStory?: (userId: string) => void;
+  onStartCall?: (user: PublicUser, mediaMode: 'audio' | 'video') => void;
   onClose: () => void;
   onOpenDm: (thread: DmThreadRecord, targetUser: PublicUser) => void;
   onFriendshipAdded: (
@@ -39,6 +56,10 @@ export function UserPopover({
   isServerOwner = false,
   isBlocked = false,
   friendship,
+  ranks = [],
+  stories = [],
+  onOpenStory,
+  onStartCall,
   onClose,
   onOpenDm,
   onFriendshipAdded,
@@ -46,6 +67,7 @@ export function UserPopover({
 }: UserPopoverProps) {
   const [busy, setBusy] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [showQr, setShowQr] = useState(false);
   const [reporting, setReporting] = useState(false);
   const [reportReason, setReportReason] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
@@ -53,6 +75,13 @@ export function UserPopover({
 
   const isSelf = targetUser.id === currentUser.id;
   const theme = PROFILE_THEMES[targetUser.profileTheme] || PROFILE_THEMES.default;
+  const userStories = useMemo(
+    () => stories.filter((s) => s.userId === targetUser.id),
+    [stories, targetUser.id]
+  );
+  const hasStory = userStories.length > 0;
+  const hasUnviewedStory = userStories.some((s) => !s.hasViewed);
+  const qrMatrix = useMemo(() => generateIdentityMatrix(targetUser.nexoraId, 21), [targetUser.nexoraId]);
 
   async function handleMessage() {
     setBusy(true);
@@ -107,6 +136,10 @@ export function UserPopover({
   if (isServerOwner) metaItems.push('Server Owner');
   if (targetUser.nitroTier !== 'none') metaItems.push(`Nitro ${targetUser.nitroTier}`);
 
+  const socialEntries = Object.entries(targetUser.socialLinks || {}).filter(
+    ([, val]) => typeof val === 'string' && val.trim().length > 0
+  );
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px]"
@@ -116,7 +149,7 @@ export function UserPopover({
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-sm rounded-2xl border shadow-2xl overflow-hidden relative ${theme.cardClass}`}
+        className={`w-full max-w-sm rounded-2xl border shadow-2xl overflow-hidden relative max-h-[90vh] overflow-y-auto ${theme.cardClass}`}
       >
         {targetUser.profileBgUrl && (
           <img
@@ -135,14 +168,25 @@ export function UserPopover({
               className="w-full h-full object-cover"
             />
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close profile"
-            className="absolute top-3 right-3 p-1.5 rounded-lg bg-black/45 text-zinc-200 hover:text-white cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="absolute top-3 right-3 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowQr((v) => !v)}
+              title="Toggle QR ID Card"
+              aria-label="Toggle QR ID Card"
+              className="p-1.5 rounded-lg bg-black/45 text-zinc-200 hover:text-white cursor-pointer"
+            >
+              <QrCode className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close profile"
+              className="p-1.5 rounded-lg bg-black/45 text-zinc-200 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="px-5 pb-5 -mt-8 space-y-3.5 relative z-10">
@@ -153,10 +197,20 @@ export function UserPopover({
             status={targetUser.effectiveStatus}
             showStatus
             decoration={targetUser.avatarDecoration}
+            hasStory={hasStory}
+            hasUnviewedStory={hasUnviewedStory}
+            onStoryClick={
+              hasStory && onOpenStory
+                ? () => {
+                    onClose();
+                    onOpenStory(targetUser.id);
+                  }
+                : undefined
+            }
             className="ring-4 ring-[#141519] rounded-full"
           />
 
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <div className="flex items-center gap-2 flex-wrap">
               <NameText
                 username={targetUser.username}
@@ -186,18 +240,91 @@ export function UserPopover({
                 {copiedId ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
               </button>
             </div>
+
+            {targetUser.rankIds?.length > 0 && ranks.length > 0 && (
+              <div>
+                <RankBadges rankIds={targetUser.rankIds} ranks={ranks} />
+              </div>
+            )}
+
             <div className={`text-xs ${theme.accentClass}`}>{metaItems.join(' · ')}</div>
+
             {(targetUser.customStatusEmoji || targetUser.customStatusText) && (
               <div className="text-xs text-zinc-200">
                 {targetUser.customStatusEmoji} {targetUser.customStatusText}
               </div>
             )}
+
+            {targetUser.activityStatus?.label && (
+              <div className="text-xs text-[#22D3EE] flex items-center gap-1.5">
+                <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="capitalize">{targetUser.activityStatus.type}:</span>
+                <span className="text-zinc-200 truncate">{targetUser.activityStatus.label}</span>
+              </div>
+            )}
+
+            {targetUser.lastActiveAt && (
+              <div className="text-[11px] text-zinc-500 flex items-center gap-1 tabular-nums">
+                <Clock className="w-3 h-3 shrink-0" />
+                <span>Last active {new Date(targetUser.lastActiveAt).toLocaleString()}</span>
+              </div>
+            )}
           </div>
+
+          {showQr && (
+            <div className="p-3.5 rounded-xl bg-black/35 border border-white/10 flex flex-col items-center gap-2 text-center">
+              <div className="w-28 h-28 p-2 rounded-xl bg-white">
+                <svg viewBox={`0 0 ${qrMatrix.length} ${qrMatrix.length}`} className="w-full h-full">
+                  {qrMatrix.map((row, rIdx) =>
+                    row.map((filled, cIdx) =>
+                      filled ? (
+                        <rect key={`${rIdx}-${cIdx}`} x={cIdx} y={rIdx} width={1} height={1} fill="#111214" />
+                      ) : null
+                    )
+                  )}
+                </svg>
+              </div>
+              <div className="text-[11px] font-mono-tabular text-zinc-300">{targetUser.nexoraId}</div>
+            </div>
+          )}
 
           {targetUser.bio && (
             <p className="text-xs text-zinc-300 leading-relaxed pt-2 border-t border-white/[0.08]">
               {targetUser.bio}
             </p>
+          )}
+
+          {targetUser.favoriteGames && targetUser.favoriteGames.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/[0.08]">
+              {targetUser.favoriteGames.map((g) => (
+                <span
+                  key={g}
+                  className="px-2 py-0.5 rounded bg-black/30 border border-white/10 text-[10px] text-zinc-300"
+                >
+                  {g}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {socialEntries.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-2 border-t border-white/[0.08]">
+              {socialEntries.map(([platform, val]) => {
+                const href = val!.startsWith('http') ? val! : `https://${val}`;
+                return (
+                  <a
+                    key={platform}
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-black/30 border border-white/10 hover:border-[#22D3EE]/50 text-[11px] text-[#22D3EE] flex items-center gap-1 capitalize"
+                  >
+                    <Link2 className="w-3 h-3" />
+                    <span>{platform}</span>
+                  </a>
+                );
+              })}
+            </div>
           )}
 
           {/* Profile Stats */}
@@ -286,6 +413,37 @@ export function UserPopover({
                   <span>Message</span>
                 </button>
 
+                {onStartCall && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        onStartCall(targetUser, 'audio');
+                        onClose();
+                      }}
+                      title="Voice Call"
+                      aria-label="Voice Call"
+                      className="p-2 rounded-xl bg-[#212329] hover:bg-[#2A2D35] border border-white/10 text-zinc-200 hover:text-[#22D3EE] cursor-pointer"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        onStartCall(targetUser, 'video');
+                        onClose();
+                      }}
+                      title="Video Call"
+                      aria-label="Video Call"
+                      className="p-2 rounded-xl bg-[#212329] hover:bg-[#2A2D35] border border-white/10 text-zinc-200 hover:text-[#22D3EE] cursor-pointer"
+                    >
+                      <Video className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+
                 {friendship?.status === 'accepted' ? (
                   <div className="px-3 py-2 rounded-xl bg-white/5 text-xs text-zinc-300 flex items-center gap-1.5">
                     <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
@@ -303,7 +461,7 @@ export function UserPopover({
                     className="px-3 py-2 rounded-xl bg-[#212329] hover:bg-[#2A2D35] border border-white/10 text-xs font-medium text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
-                    <span>Add Friend</span>
+                    <span>Add</span>
                   </button>
                 )}
               </div>

@@ -45,6 +45,7 @@ import {
 import {
   api,
   blobToDataUrl,
+  CHAT_THEMES,
   readAnyFileAsDataUrl,
   readFileAsDataUrl,
   resolveApiUrl,
@@ -53,14 +54,18 @@ import { CUSTOM_STICKERS } from '../shared/storeCatalog';
 import type {
   BookmarkRecord,
   ChannelRecord,
+  CustomEmojiRecord,
+  CustomStickerRecord,
   GroupDmRecord,
   MessageAttachment,
   MessageRecord,
+  PublicProfileStory,
   PublicUser,
+  RankDefinition,
   ScheduledMessageRecord,
   ServerRecord,
 } from '../types';
-import { Avatar, NameText, STATUS_LABELS } from './Avatar';
+import { Avatar, NameText, RankBadges, STATUS_LABELS } from './Avatar';
 
 const EMOJI_PALETTE = [
   '👍',
@@ -121,6 +126,14 @@ interface ChatViewportProps {
   isMuted?: boolean;
   onToggleMute?: () => void;
   onReportMessage?: (message: MessageRecord) => void;
+  ranks?: RankDefinition[];
+  stories?: PublicProfileStory[];
+  customEmojis?: CustomEmojiRecord[];
+  customStickers?: CustomStickerRecord[];
+  onOpenStory?: (userId: string) => void;
+  onCustomAssetsUpdated?: (emojis: CustomEmojiRecord[], stickers: CustomStickerRecord[]) => void;
+  onDraftChange?: (hasUnsavedDraft: boolean) => void;
+  onAcceptServerRules?: (serverId: string) => Promise<void>;
 }
 
 function formatTime(iso: string): string {
@@ -133,6 +146,31 @@ function formatFullDate(iso: string): string {
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+  });
+}
+
+function renderMessageText(text: string, customEmojis: CustomEmojiRecord[]) {
+  if (!customEmojis.length || !text.includes(':')) return text;
+  const emojiByName = new Map(customEmojis.map((e) => [e.name.toLowerCase(), e]));
+  const parts = text.split(/(:[a-zA-Z0-9_-]{2,24}:)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith(':') && part.endsWith(':')) {
+      const key = part.slice(1, -1).toLowerCase();
+      const found = emojiByName.get(key);
+      if (found) {
+        return (
+          <img
+            key={`${found.id}-${idx}`}
+            src={resolveApiUrl(found.imageUrl)}
+            alt={part}
+            title={part}
+            referrerPolicy="no-referrer"
+            className="inline-block w-5 h-5 object-contain align-text-bottom mx-0.5"
+          />
+        );
+      }
+    }
+    return part;
   });
 }
 
@@ -174,6 +212,14 @@ export function ChatViewport({
   isMuted = false,
   onToggleMute,
   onReportMessage,
+  ranks = [],
+  stories = [],
+  customEmojis = [],
+  customStickers = [],
+  onOpenStory,
+  onCustomAssetsUpdated,
+  onDraftChange,
+  onAcceptServerRules,
 }: ChatViewportProps) {
   const [draft, setDraft] = useState('');
   const [pendingImageDataUrl, setPendingImageDataUrl] = useState<string | null>(null);
@@ -221,6 +267,10 @@ export function ChatViewport({
   const recordTimerRef = useRef<number | null>(null);
   const recordSecRef = useRef(0);
 
+  const [customAssetName, setCustomAssetName] = useState('');
+  const [uploadingAsset, setUploadingAsset] = useState(false);
+  const [acceptingRules, setAcceptingRules] = useState(false);
+
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const sendingRef = useRef(false);
@@ -233,13 +283,24 @@ export function ChatViewport({
 
   const maxUploadMb = currentUser.nitroTier !== 'none' || currentUser.isVerifiedOwner ? 12 : 5;
   const serverReadOnly = mode === 'channel' && Boolean(server && server.status !== 'active');
+  const needsRulesAcceptance =
+    mode === 'channel' &&
+    Boolean(server?.requireRulesAcceptance) &&
+    server?.ownerId !== currentUser.id &&
+    !(server?.acceptedRulesUserIds || []).includes(currentUser.id);
   const isRestrictedChannel =
     serverReadOnly ||
+    needsRulesAcceptance ||
     (mode === 'channel' &&
       channel?.permission === 'owner_only' &&
       server?.ownerId !== currentUser.id);
+  const chatTheme = CHAT_THEMES[currentUser.chatTheme || 'obsidian'] || CHAT_THEMES.obsidian;
 
   useEffect(() => {
+    setDraft('');
+    setPendingImageDataUrl(null);
+    setPendingFiles([]);
+    onDraftChange?.(false);
     setReplyTo(null);
     setEditingId(null);
     setConfirmDeleteId(null);
@@ -251,6 +312,7 @@ export function ChatViewport({
     setSearchOpen(false);
     setSearchQuery('');
     setPinsOpen(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTargetId]);
 
   useEffect(() => {
@@ -276,6 +338,7 @@ export function ChatViewport({
 
   function handleDraftChange(val: string) {
     setDraft(val);
+    onDraftChange?.(val.trim().length > 0);
     if (!onEmitTyping) return;
     const now = Date.now();
     if (val.trim().length > 0) {
@@ -286,6 +349,55 @@ export function ChatViewport({
     } else {
       lastTypingEmitRef.current = 0;
       onEmitTyping(false);
+    }
+  }
+
+  async function handleUploadCustomAsset(kind: 'emoji' | 'sticker', e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const cleanName = (customAssetName.trim() || file.name.replace(/\.[^.]+$/, ''))
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 24);
+    if (cleanName.length < 2) {
+      setError('Enter a custom name (at least 2 characters) before selecting an image.');
+      return;
+    }
+    setUploadingAsset(true);
+    setError(null);
+    try {
+      const dataUrl = await readFileAsDataUrl(file, 2);
+      const res = await api.uploadCustomAsset({
+        kind,
+        name: cleanName,
+        dataUrl,
+        serverId: server?.id || null,
+      });
+      onCustomAssetsUpdated?.(res.customEmojis, res.customStickers);
+      setCustomAssetName('');
+      setNotice(`Custom ${kind} :${cleanName}: uploaded.`);
+      setTimeout(() => setNotice(null), 2600);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Failed to upload custom ${kind}.`);
+    } finally {
+      setUploadingAsset(false);
+    }
+  }
+
+  async function handleAcceptServerRulesClick() {
+    if (!server) return;
+    setAcceptingRules(true);
+    setError(null);
+    try {
+      if (onAcceptServerRules) {
+        await onAcceptServerRules(server.id);
+      } else {
+        await api.acceptServerRules(server.id);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to accept server rules.');
+    } finally {
+      setAcceptingRules(false);
     }
   }
 
@@ -463,6 +575,7 @@ export function ChatViewport({
     });
 
     setDraft('');
+    onDraftChange?.(false);
     setPendingImageDataUrl(null);
     setPendingFiles([]);
     setReplyTo(null);
@@ -683,9 +796,9 @@ export function ChatViewport({
     .find((m) => m.authorId === currentUser.id && !m.id.startsWith('temp_'))?.id;
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 bg-[#1B1C21] relative">
+    <div className={`flex-1 flex flex-col min-w-0 relative ${chatTheme.bgClass}`}>
       {/* Top Bar */}
-      <header className="h-[52px] shrink-0 px-3 sm:px-4 flex items-center justify-between gap-2 border-b border-white/[0.06] bg-[#1B1C21]">
+      <header className="h-[52px] shrink-0 px-3 sm:px-4 flex items-center justify-between gap-2 border-b border-white/[0.06] bg-black/20 backdrop-blur-sm">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -1055,6 +1168,20 @@ export function ChatViewport({
             const stickerMeta = msg.stickerUrl
               ? CUSTOM_STICKERS.find((s) => s.id === msg.stickerUrl)
               : undefined;
+            const customStickerObj =
+              msg.stickerUrl && !stickerMeta
+                ? customStickers.find((cs) => cs.imageUrl === msg.stickerUrl || cs.id === msg.stickerUrl)
+                : undefined;
+            const isUploadedStickerUrl = Boolean(
+              msg.stickerUrl &&
+                !stickerMeta &&
+                (msg.stickerUrl.startsWith('/uploads/') ||
+                  msg.stickerUrl.startsWith('http') ||
+                  msg.stickerUrl.startsWith('data:') ||
+                  customStickerObj)
+            );
+            const authorStories = stories.filter((s) => s.userId === msg.authorId);
+            const authorHasUnviewed = authorStories.some((s) => !s.hasViewed);
             const translated = translations[msg.id];
             const readers = (msg.seenBy || []).filter((r) => r.userId !== currentUser.id);
 
@@ -1264,13 +1391,20 @@ export function ChatViewport({
                         username={authorName}
                         size="md"
                         decoration={author?.avatarDecoration}
+                        hasStory={authorStories.length > 0}
+                        hasUnviewedStory={authorHasUnviewed}
+                        onStoryClick={
+                          authorStories.length > 0 && onOpenStory
+                            ? () => onOpenStory(msg.authorId)
+                            : undefined
+                        }
                       />
                     </button>
                   )}
 
                   <div className="flex-1 min-w-0">
                     {!grouped && (
-                      <div className="flex items-baseline gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <button
                           type="button"
                           onClick={() => author && onSelectUser(author)}
@@ -1278,6 +1412,7 @@ export function ChatViewport({
                         >
                           <NameText username={authorName} effect={author?.nameEffect} />
                         </button>
+                        <RankBadges rankIds={author?.rankIds} ranks={ranks} maxCount={2} />
                         {author?.nitroTier && author.nitroTier !== 'none' && (
                           <span className="text-[10px] font-semibold text-[#22D3EE]">NITRO</span>
                         )}
@@ -1331,7 +1466,7 @@ export function ChatViewport({
                     ) : (
                       msg.content && (
                         <p className="text-[15px] leading-[1.5] text-zinc-200 whitespace-pre-wrap break-words">
-                          {msg.content}
+                          {renderMessageText(msg.content, customEmojis)}
                           {msg.editedAt && (
                             <span className="ml-1.5 text-[11px] text-zinc-500">(edited)</span>
                           )}
@@ -1356,7 +1491,7 @@ export function ChatViewport({
                     )}
 
                     {/* Sticker */}
-                    {stickerMeta && (
+                    {stickerMeta ? (
                       <div
                         className={`mt-2 inline-flex flex-col justify-center px-5 py-3.5 rounded-2xl bg-gradient-to-br ${stickerMeta.gradient} text-white shadow-lg border border-white/15`}
                       >
@@ -1367,7 +1502,16 @@ export function ChatViewport({
                           {stickerMeta.subtitle}
                         </span>
                       </div>
-                    )}
+                    ) : isUploadedStickerUrl && msg.stickerUrl ? (
+                      <div className="mt-2">
+                        <img
+                          src={resolveApiUrl(customStickerObj?.imageUrl || msg.stickerUrl)}
+                          alt={customStickerObj?.name || 'Custom sticker'}
+                          referrerPolicy="no-referrer"
+                          className="w-28 h-28 object-contain rounded-xl bg-[#141519]/60 p-1.5 border border-white/10"
+                        />
+                      </div>
+                    ) : null}
 
                     {/* Image Attachment */}
                     {msg.imageUrl && (() => {
@@ -1582,7 +1726,35 @@ export function ChatViewport({
           </div>
         )}
 
-        {isRestrictedChannel ? (
+        {needsRulesAcceptance && server ? (
+          <div className="p-4 rounded-2xl bg-[#18191D] border border-[#6D5DF6]/40 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-sm font-display font-bold text-white">
+                Read & Accept Server Rules to Chat in {server.name}
+              </div>
+              <Lock className="w-4 h-4 text-[#22D3EE] shrink-0" />
+            </div>
+            {server.rules && server.rules.length > 0 ? (
+              <ul className="space-y-1 text-xs text-zinc-300 list-disc pl-4 max-h-28 overflow-y-auto">
+                {server.rules.map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-zinc-400">
+                Be respectful, follow community standards, and keep discussions constructive.
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={acceptingRules}
+              onClick={() => void handleAcceptServerRulesClick()}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#6D5DF6] to-[#3B82F6] text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              {acceptingRules ? 'Verifying...' : 'Accept Rules & Unlock Chat'}
+            </button>
+          </div>
+        ) : isRestrictedChannel ? (
           <div className="px-4 py-3 rounded-xl bg-[#212329] border border-white/[0.06] text-xs text-zinc-400 flex items-center gap-2">
             <Lock className="w-4 h-4 text-[#6D5DF6] shrink-0" />
             <span>
@@ -1771,37 +1943,126 @@ export function ChatViewport({
               </button>
 
               {composerPickerTab === 'emoji' && (
-                <div className="absolute right-12 bottom-14 z-20 p-2 rounded-xl bg-[#18191D] border border-white/15 shadow-xl flex flex-wrap gap-1 w-60">
-                  {EMOJI_PALETTE.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      onClick={() => {
-                        handleDraftChange(`${draft}${emoji}`);
-                        setComposerPickerTab('none');
-                        inputRef.current?.focus();
-                      }}
-                      className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-base cursor-pointer"
-                    >
-                      {emoji}
-                    </button>
-                  ))}
+                <div className="absolute right-8 bottom-14 z-20 p-3 rounded-xl bg-[#18191D] border border-white/15 shadow-xl w-72 space-y-2.5">
+                  <div className="flex flex-wrap gap-1">
+                    {EMOJI_PALETTE.map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => {
+                          handleDraftChange(`${draft}${emoji}`);
+                          setComposerPickerTab('none');
+                          inputRef.current?.focus();
+                        }}
+                        className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-base cursor-pointer"
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                  {customEmojis.length > 0 && (
+                    <div className="pt-2 border-t border-white/[0.08]">
+                      <div className="text-[10px] font-semibold text-zinc-400 mb-1.5">
+                        Custom Emojis
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                        {customEmojis.map((ce) => (
+                          <button
+                            key={ce.id}
+                            type="button"
+                            title={`:${ce.name}:`}
+                            onClick={() => {
+                              handleDraftChange(`${draft} :${ce.name}: `.trimStart());
+                              setComposerPickerTab('none');
+                              inputRef.current?.focus();
+                            }}
+                            className="w-8 h-8 rounded-lg hover:bg-white/10 p-1 flex items-center justify-center cursor-pointer"
+                          >
+                            <img
+                              src={resolveApiUrl(ce.imageUrl)}
+                              alt={ce.name}
+                              className="w-full h-full object-contain"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="pt-2 border-t border-white/[0.08] flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={customAssetName}
+                      onChange={(e) => setCustomAssetName(e.target.value)}
+                      placeholder="Emoji name"
+                      maxLength={24}
+                      className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[#111214] border border-white/10 text-[11px] text-white"
+                    />
+                    <label className="px-2.5 py-1 rounded-lg bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-[11px] font-medium cursor-pointer whitespace-nowrap">
+                      {uploadingAsset ? '...' : 'Upload'}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        disabled={uploadingAsset}
+                        onChange={(e) => void handleUploadCustomAsset('emoji', e)}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
                 </div>
               )}
 
               {composerPickerTab === 'sticker' && (
-                <div className="absolute right-12 bottom-14 z-20 p-3 rounded-xl bg-[#18191D] border border-white/15 shadow-xl grid grid-cols-2 gap-2 w-72">
-                  {CUSTOM_STICKERS.map((stk) => (
-                    <button
-                      key={stk.id}
-                      type="button"
-                      onClick={() => void submitMessage(undefined, { stickerUrl: stk.id })}
-                      className={`p-2.5 rounded-xl bg-gradient-to-br ${stk.gradient} text-left text-white hover:opacity-95 cursor-pointer`}
-                    >
-                      <div className="font-display font-extrabold text-sm">{stk.label}</div>
-                      <div className="text-[10px] opacity-85">{stk.subtitle}</div>
-                    </button>
-                  ))}
+                <div className="absolute right-8 bottom-14 z-20 p-3 rounded-xl bg-[#18191D] border border-white/15 shadow-xl w-80 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto">
+                    {CUSTOM_STICKERS.map((stk) => (
+                      <button
+                        key={stk.id}
+                        type="button"
+                        onClick={() => void submitMessage(undefined, { stickerUrl: stk.id })}
+                        className={`p-2.5 rounded-xl bg-gradient-to-br ${stk.gradient} text-left text-white hover:opacity-95 cursor-pointer`}
+                      >
+                        <div className="font-display font-extrabold text-sm">{stk.label}</div>
+                        <div className="text-[10px] opacity-85">{stk.subtitle}</div>
+                      </button>
+                    ))}
+                    {customStickers.map((cs) => (
+                      <button
+                        key={cs.id}
+                        type="button"
+                        onClick={() => void submitMessage(undefined, { stickerUrl: cs.imageUrl })}
+                        className="p-2 rounded-xl bg-[#111214] border border-white/10 hover:border-[#22D3EE]/50 flex flex-col items-center gap-1 cursor-pointer"
+                      >
+                        <img
+                          src={resolveApiUrl(cs.imageUrl)}
+                          alt={cs.name}
+                          className="w-16 h-16 object-contain"
+                        />
+                        <span className="text-[10px] text-zinc-300 truncate max-w-full">
+                          {cs.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="pt-2 border-t border-white/[0.08] flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={customAssetName}
+                      onChange={(e) => setCustomAssetName(e.target.value)}
+                      placeholder="Sticker name"
+                      maxLength={24}
+                      className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[#111214] border border-white/10 text-[11px] text-white"
+                    />
+                    <label className="px-2.5 py-1 rounded-lg bg-[#06B6D4] hover:brightness-110 text-white text-[11px] font-medium cursor-pointer whitespace-nowrap">
+                      {uploadingAsset ? '...' : 'Upload'}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        disabled={uploadingAsset}
+                        onChange={(e) => void handleUploadCustomAsset('sticker', e)}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
                 </div>
               )}
 

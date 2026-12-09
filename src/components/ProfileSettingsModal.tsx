@@ -1,38 +1,50 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Bell,
+  Camera,
   Check,
   Copy,
+  Gamepad2,
+  Globe,
   Image as ImageIcon,
   KeyRound,
+  Link2,
   Loader2,
   Lock,
   LogOut,
   Music,
   Palette,
+  QrCode,
   Shield,
   ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
   api,
   AVATAR_DECORATIONS,
+  CHAT_THEMES,
   NAME_EFFECTS,
   PRESET_AVATARS,
   PROFILE_THEMES,
   readFileAsDataUrl,
 } from '../lib/api';
+import { generateIdentityMatrix } from '../lib/qrCode';
 import type {
+  ActivityStatusRecord,
   AvatarDecorationId,
+  ChatThemeId,
   LoginHistoryRecord,
   NameEffectId,
   PremiumFeatureKey,
   PresenceStatus,
+  PrivacySettings,
   ProfileThemeId,
   PublicUser,
+  SocialLinks,
   StoreSku,
   UserSessionRecord,
 } from '../types';
@@ -41,7 +53,12 @@ import { Avatar, NameText, STATUS_COLORS, STATUS_LABELS } from './Avatar';
 interface ProfileSettingsModalProps {
   user: PublicUser;
   soundEnabled: boolean;
+  browserPushEnabled?: boolean;
+  privacySettings?: PrivacySettings;
   onToggleSound: (enabled: boolean) => void;
+  onToggleBrowserPush?: (enabled: boolean) => void;
+  onPrivacyUpdated?: (settings: PrivacySettings, user: PublicUser) => void;
+  onOpenCreateStory?: () => void;
   onUpdated: (user: PublicUser) => void;
   onOpenStore: (highlightSku?: StoreSku) => void;
   onLogout: () => void;
@@ -50,19 +67,32 @@ interface ProfileSettingsModalProps {
 
 const STATUS_OPTIONS: PresenceStatus[] = ['online', 'idle', 'dnd', 'offline'];
 const THEME_KEYS = Object.keys(PROFILE_THEMES) as ProfileThemeId[];
+const CHAT_THEME_KEYS = Object.keys(CHAT_THEMES) as ChatThemeId[];
 const DECORATION_KEYS = Object.keys(AVATAR_DECORATIONS) as AvatarDecorationId[];
 const NAME_EFFECT_KEYS = Object.keys(NAME_EFFECTS) as NameEffectId[];
+const ACTIVITY_TYPES: Array<{ id: ActivityStatusRecord['type']; label: string }> = [
+  { id: 'playing', label: 'Playing' },
+  { id: 'studying', label: 'Studying' },
+  { id: 'coding', label: 'Coding' },
+  { id: 'listening', label: 'Listening' },
+  { id: 'custom', label: 'Custom' },
+];
 
 export function ProfileSettingsModal({
   user,
   soundEnabled,
+  browserPushEnabled = false,
+  privacySettings,
   onToggleSound,
+  onToggleBrowserPush,
+  onPrivacyUpdated,
+  onOpenCreateStory,
   onUpdated,
   onOpenStore,
   onLogout,
   onClose,
 }: ProfileSettingsModalProps) {
-  const [tab, setTab] = useState<'profile' | 'security'>('profile');
+  const [tab, setTab] = useState<'profile' | 'privacy' | 'share' | 'security'>('profile');
   const [username, setUsername] = useState(user.username);
   const [bio, setBio] = useState(user.bio || '');
   const [customStatusEmoji, setCustomStatusEmoji] = useState(user.customStatusEmoji || '');
@@ -72,11 +102,39 @@ export function ProfileSettingsModal({
   const [bannerUrl, setBannerUrl] = useState<string | null>(user.bannerUrl || null);
   const [profileBgUrl, setProfileBgUrl] = useState<string | null>(user.profileBgUrl || null);
   const [profileTheme, setProfileTheme] = useState<ProfileThemeId>(user.profileTheme || 'default');
+  const [chatTheme, setChatTheme] = useState<ChatThemeId>(user.chatTheme || 'obsidian');
   const [avatarDecoration, setAvatarDecoration] = useState<AvatarDecorationId>(
     user.avatarDecoration || 'none'
   );
   const [nameEffect, setNameEffect] = useState<NameEffectId>(user.nameEffect || 'none');
   const [statusPreference, setStatusPreference] = useState<PresenceStatus>(user.statusPreference);
+
+  // Extended identity state
+  const [activityType, setActivityType] = useState<ActivityStatusRecord['type']>(
+    user.activityStatus?.type || 'playing'
+  );
+  const [activityLabel, setActivityLabel] = useState(user.activityStatus?.label || '');
+  const [socialLinks, setSocialLinks] = useState<SocialLinks>({
+    github: user.socialLinks?.github || '',
+    youtube: user.socialLinks?.youtube || '',
+    discord: user.socialLinks?.discord || '',
+    website: user.socialLinks?.website || '',
+    instagram: user.socialLinks?.instagram || '',
+  });
+  const [favoriteGamesText, setFavoriteGamesText] = useState((user.favoriteGames || []).join(', '));
+
+  // Privacy state
+  const [friendScope, setFriendScope] = useState<PrivacySettings['friendRequestScope']>(
+    privacySettings?.friendRequestScope || 'everyone'
+  );
+  const [dmScope, setDmScope] = useState<PrivacySettings['dmScope']>(
+    privacySettings?.dmScope || 'everyone'
+  );
+  const [hideLastActive, setHideLastActive] = useState(Boolean(privacySettings?.hideLastActive));
+  const [hideActivity, setHideActivity] = useState(Boolean(privacySettings?.hideActivity));
+  const [pushLocal, setPushLocal] = useState(browserPushEnabled);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+
   const [uploadingTarget, setUploadingTarget] = useState<'avatar' | 'banner' | 'bg' | null>(null);
   const [copiedId, setCopiedId] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -93,6 +151,8 @@ export function ProfileSettingsModal({
   const [verifyCode, setVerifyCode] = useState('');
   const [disableCode, setDisableCode] = useState('');
   const [revealedBackupCodes, setRevealedBackupCodes] = useState<string[] | null>(null);
+
+  const qrMatrix = useMemo(() => generateIdentityMatrix(user.nexoraId, 21), [user.nexoraId]);
 
   const loadSecurity = useCallback(async () => {
     setSecLoading(true);
@@ -154,7 +214,7 @@ export function ProfileSettingsModal({
     setNotice(null);
     setLoading(true);
     try {
-      const res = await api.updateProfile({
+      await api.updateProfile({
         username,
         bio,
         customStatusEmoji: customStatusEmoji.trim() || null,
@@ -168,13 +228,80 @@ export function ProfileSettingsModal({
         nameEffect,
         statusPreference,
       });
-      onUpdated(res.user);
+
+      const games = favoriteGamesText
+        .split(',')
+        .map((g) => g.trim())
+        .filter(Boolean)
+        .slice(0, 8);
+
+      const extRes = await api.updateExtendedProfile({
+        chatTheme,
+        activityStatus: activityLabel.trim()
+          ? { type: activityType, label: activityLabel.trim() }
+          : null,
+        socialLinks: {
+          github: socialLinks.github?.trim() || undefined,
+          youtube: socialLinks.youtube?.trim() || undefined,
+          discord: socialLinks.discord?.trim() || undefined,
+          website: socialLinks.website?.trim() || undefined,
+          instagram: socialLinks.instagram?.trim() || undefined,
+        },
+        favoriteGames: games,
+      });
+
+      onUpdated(extRes.user);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update profile.');
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleSavePrivacy(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setSavingPrivacy(true);
+    try {
+      const res = await api.updatePrivacySettings({
+        friendRequestScope: friendScope,
+        dmScope,
+        hideLastActive,
+        hideActivity,
+      });
+      onPrivacyUpdated?.(res.privacySettings, res.user);
+      onUpdated(res.user);
+      setNotice('Privacy controls saved.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update privacy settings.');
+    } finally {
+      setSavingPrivacy(false);
+    }
+  }
+
+  async function handlePushToggle() {
+    const next = !pushLocal;
+    setError(null);
+    if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      try {
+        const perm = await Notification.requestPermission();
+        if (perm === 'denied') {
+          setError('Browser notification permission was blocked. Enable it in browser site settings.');
+          return;
+        }
+      } catch {
+        // continue
+      }
+    }
+    setPushLocal(next);
+    if (onToggleBrowserPush) {
+      onToggleBrowserPush(next);
+    } else {
+      await api.updateNotificationPrefs({ browserPushEnabled: next }).catch(() => {});
+    }
+    setNotice(next ? 'Browser push alerts enabled.' : 'Browser push alerts paused.');
   }
 
   async function handleStart2fa() {
@@ -238,7 +365,7 @@ export function ProfileSettingsModal({
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.06] shrink-0">
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="font-display text-lg font-bold text-white">Profile & Security</h3>
+              <h3 className="font-display text-lg font-bold text-white">Profile & Settings</h3>
               <button
                 type="button"
                 onClick={() => {
@@ -252,7 +379,7 @@ export function ProfileSettingsModal({
                 {copiedId ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
               </button>
             </div>
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs text-zinc-400 tabular-nums">
               Level {user.level} · {user.xp} XP · {user.stats.messagesSent} msgs · {user.stats.voiceMinutes} voice mins
             </p>
           </div>
@@ -267,26 +394,33 @@ export function ProfileSettingsModal({
         </div>
 
         {/* Modal Tabs */}
-        <div className="px-6 pt-2 border-b border-white/[0.06] flex items-center gap-4 shrink-0">
-          <button
-            type="button"
-            onClick={() => setTab('profile')}
-            className={`py-2.5 text-xs font-semibold border-b-2 cursor-pointer ${
-              tab === 'profile' ? 'border-[#6D5DF6] text-white' : 'border-transparent text-zinc-400'
-            }`}
-          >
-            Identity & Customization
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('security')}
-            className={`py-2.5 text-xs font-semibold border-b-2 flex items-center gap-1.5 cursor-pointer ${
-              tab === 'security' ? 'border-[#22D3EE] text-white' : 'border-transparent text-zinc-400'
-            }`}
-          >
-            <Shield className="w-3.5 h-3.5" />
-            <span>Security, 2FA & Sessions</span>
-          </button>
+        <div className="px-6 pt-2 border-b border-white/[0.06] flex items-center gap-4 overflow-x-auto shrink-0">
+          {[
+            { id: 'profile', label: 'Identity & Themes', icon: Palette },
+            { id: 'privacy', label: 'Privacy & Push', icon: UserCheck },
+            { id: 'share', label: 'QR Share Card', icon: QrCode },
+            { id: 'security', label: 'Security & 2FA', icon: Shield },
+          ].map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setTab(t.id as typeof tab);
+                  setError(null);
+                  setNotice(null);
+                }}
+                className={`py-2.5 text-xs font-semibold border-b-2 flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  active ? 'border-[#6D5DF6] text-white' : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {tab === 'profile' ? (
@@ -316,7 +450,7 @@ export function ProfileSettingsModal({
                   />
                 )}
               </div>
-              <div className="px-5 pb-4 -mt-8 flex items-end justify-between gap-4 relative z-10">
+              <div className="px-5 pb-4 -mt-8 flex flex-wrap items-end justify-between gap-3 relative z-10">
                 <div className="flex items-end gap-3.5 min-w-0">
                   <Avatar
                     src={avatarUrl}
@@ -344,17 +478,32 @@ export function ProfileSettingsModal({
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenStore('premium_bundle');
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-[#6D5DF6]/20 hover:bg-[#6D5DF6]/30 border border-[#6D5DF6]/40 text-xs font-medium text-[#C4B5FD] flex items-center gap-1.5 shrink-0 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Store</span>
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {onOpenCreateStory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenCreateStory();
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-[#22D3EE]/15 hover:bg-[#22D3EE]/25 border border-[#22D3EE]/40 text-xs font-medium text-[#67E8F9] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>Add Story</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenStore('premium_bundle');
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#6D5DF6]/20 hover:bg-[#6D5DF6]/30 border border-[#6D5DF6]/40 text-xs font-medium text-[#C4B5FD] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Store</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -464,8 +613,8 @@ export function ProfileSettingsModal({
               </div>
             )}
 
-            {/* Themes */}
-            <div className="space-y-2">
+            {/* Profile Card Theme & Chat Backdrop Theme */}
+            <div className="space-y-3">
               <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
                 <Palette className="w-3.5 h-3.5 text-[#8E82FF]" /> Profile Theme
               </span>
@@ -494,6 +643,33 @@ export function ProfileSettingsModal({
                         <span>{t.label}</span>
                         {locked && <Lock className="w-3 h-3 text-zinc-500" />}
                       </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <span className="text-xs font-semibold text-zinc-200">Chat Backdrop Theme</span>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {CHAT_THEME_KEYS.map((key) => {
+                  const ct = CHAT_THEMES[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setChatTheme(key)}
+                      className={`p-2 rounded-xl border text-left cursor-pointer ${
+                        chatTheme === key
+                          ? 'border-[#22D3EE] bg-[#22D3EE]/10 text-white'
+                          : 'border-white/10 bg-[#111214] text-zinc-400'
+                      }`}
+                    >
+                      <div
+                        className="h-3 rounded mb-1 border border-white/10"
+                        style={{ backgroundColor: ct.previewHex }}
+                      />
+                      <div className="text-[10px] font-medium truncate">{ct.label}</div>
                     </button>
                   );
                 })}
@@ -596,6 +772,85 @@ export function ProfileSettingsModal({
               </div>
             </div>
 
+            {/* Activity Status & Favorite Games */}
+            <div className="p-4 rounded-2xl bg-[#111214] border border-white/[0.06] space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                <Gamepad2 className="w-3.5 h-3.5 text-[#22D3EE]" />
+                <span>Rich Activity & Favorite Games</span>
+              </div>
+              <div className="grid sm:grid-cols-3 gap-2">
+                <select
+                  value={activityType}
+                  onChange={(e) => setActivityType(e.target.value as ActivityStatusRecord['type'])}
+                  className="px-3 py-2 rounded-xl bg-[#18191D] border border-white/10 text-xs text-white"
+                >
+                  {ACTIVITY_TYPES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={activityLabel}
+                  onChange={(e) => setActivityLabel(e.target.value)}
+                  placeholder="e.g. Valorant, HSC Physics, TypeScript..."
+                  className="sm:col-span-2 px-3 py-2 rounded-xl bg-[#18191D] border border-white/10 text-xs text-white"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] text-zinc-400">
+                  Favorite Games / Interests (comma-separated, up to 8)
+                </label>
+                <input
+                  type="text"
+                  value={favoriteGamesText}
+                  onChange={(e) => setFavoriteGamesText(e.target.value)}
+                  placeholder="Valorant, Minecraft, Chess, Elden Ring"
+                  className="w-full px-3 py-2 rounded-xl bg-[#18191D] border border-white/10 text-xs text-white"
+                />
+              </div>
+            </div>
+
+            {/* Social Links */}
+            <div className="p-4 rounded-2xl bg-[#111214] border border-white/[0.06] space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                <Link2 className="w-3.5 h-3.5 text-[#8E82FF]" />
+                <span>Social Links</span>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2.5 text-xs">
+                <input
+                  type="text"
+                  value={socialLinks.github || ''}
+                  onChange={(e) => setSocialLinks((p) => ({ ...p, github: e.target.value }))}
+                  placeholder="GitHub URL or handle"
+                  className="px-3 py-2 rounded-xl bg-[#18191D] border border-white/10 text-white"
+                />
+                <input
+                  type="text"
+                  value={socialLinks.youtube || ''}
+                  onChange={(e) => setSocialLinks((p) => ({ ...p, youtube: e.target.value }))}
+                  placeholder="YouTube channel URL"
+                  className="px-3 py-2 rounded-xl bg-[#18191D] border border-white/10 text-white"
+                />
+                <input
+                  type="text"
+                  value={socialLinks.instagram || ''}
+                  onChange={(e) => setSocialLinks((p) => ({ ...p, instagram: e.target.value }))}
+                  placeholder="Instagram URL or handle"
+                  className="px-3 py-2 rounded-xl bg-[#18191D] border border-white/10 text-white"
+                />
+                <input
+                  type="text"
+                  value={socialLinks.website || ''}
+                  onChange={(e) => setSocialLinks((p) => ({ ...p, website: e.target.value }))}
+                  placeholder="Personal website (https://...)"
+                  className="px-3 py-2 rounded-xl bg-[#18191D] border border-white/10 text-white"
+                />
+              </div>
+            </div>
+
             {/* Presence & Sound */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {STATUS_OPTIONS.map((st) => (
@@ -664,6 +919,156 @@ export function ProfileSettingsModal({
               </div>
             </div>
           </form>
+        ) : tab === 'privacy' ? (
+          <form onSubmit={handleSavePrivacy} className="flex-1 overflow-y-auto p-6 space-y-5">
+            {notice && (
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-300">
+                {notice}
+              </div>
+            )}
+            {error && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-300">
+                {error}
+              </div>
+            )}
+
+            <div className="p-4 rounded-2xl bg-[#111214] border border-white/[0.08] space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-white">Who can send you Friend Requests</label>
+                <select
+                  value={friendScope}
+                  onChange={(e) => setFriendScope(e.target.value as PrivacySettings['friendRequestScope'])}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#18191D] border border-white/10 text-xs text-white"
+                >
+                  <option value="everyone">Everyone on NEXORA CHAT</option>
+                  <option value="server_members">Only Shared Server Members</option>
+                  <option value="none">No One (Pause Friend Requests)</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-white">Who can open a Direct Message with you</label>
+                <select
+                  value={dmScope}
+                  onChange={(e) => setDmScope(e.target.value as PrivacySettings['dmScope'])}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#18191D] border border-white/10 text-xs text-white"
+                >
+                  <option value="everyone">Everyone</option>
+                  <option value="server_members">Shared Server Members & Friends</option>
+                  <option value="friends">Accepted Friends Only</option>
+                </select>
+              </div>
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-[#18191D] border border-white/[0.06] cursor-pointer">
+                <div>
+                  <div className="text-xs font-semibold text-white">Hide Last Active Timestamp</div>
+                  <div className="text-[11px] text-zinc-400">Conceal when you were last online from other members</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={hideLastActive}
+                  onChange={(e) => setHideLastActive(e.target.checked)}
+                  className="accent-[#6D5DF6] w-4 h-4"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-[#18191D] border border-white/[0.06] cursor-pointer">
+                <div>
+                  <div className="text-xs font-semibold text-white">Hide Rich Activity & Favorite Games</div>
+                  <div className="text-[11px] text-zinc-400">Do not display your activity status publicly on your profile</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={hideActivity}
+                  onChange={(e) => setHideActivity(e.target.checked)}
+                  className="accent-[#6D5DF6] w-4 h-4"
+                />
+              </label>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#111214] border border-white/[0.08] flex items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold text-white">Browser Push Notifications</div>
+                <div className="text-[11px] text-zinc-400">
+                  Show desktop/mobile browser alerts when a new mention, call, or DM arrives
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handlePushToggle()}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  pushLocal
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                    : 'bg-[#262830] text-zinc-200 border border-white/10'
+                }`}
+              >
+                {pushLocal ? 'Push Enabled' : 'Enable Push'}
+              </button>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={onClose} className="px-4 py-2 text-xs text-zinc-400 cursor-pointer">
+                Close
+              </button>
+              <button
+                type="submit"
+                disabled={savingPrivacy}
+                className="px-5 py-2 rounded-xl bg-[#6D5DF6] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {savingPrivacy ? 'Saving...' : 'Save Privacy Settings'}
+              </button>
+            </div>
+          </form>
+        ) : tab === 'share' ? (
+          <div className="flex-1 overflow-y-auto p-6 flex flex-col items-center justify-center space-y-5">
+            <div className="w-full max-w-sm rounded-2xl bg-gradient-to-br from-[#1C1B33] via-[#171A26] to-[#111319] border border-[#6D5DF6]/35 p-6 text-center space-y-4">
+              <div className="flex flex-col items-center gap-2">
+                <Avatar src={avatarUrl} username={user.username} size="lg" decoration={avatarDecoration} />
+                <div className="font-display font-bold text-base text-white">{user.username}</div>
+                <div className="text-xs font-mono-tabular text-[#22D3EE]">{user.nexoraId}</div>
+              </div>
+
+              <div className="mx-auto w-44 h-44 p-3 rounded-2xl bg-white flex items-center justify-center">
+                <svg viewBox={`0 0 ${qrMatrix.length} ${qrMatrix.length}`} className="w-full h-full">
+                  {qrMatrix.map((row, rIdx) =>
+                    row.map((filled, cIdx) =>
+                      filled ? (
+                        <rect
+                          key={`${rIdx}-${cIdx}`}
+                          x={cIdx}
+                          y={rIdx}
+                          width={1}
+                          height={1}
+                          fill="#111214"
+                        />
+                      ) : null
+                    )
+                  )}
+                </svg>
+              </div>
+
+              <p className="text-[11px] text-zinc-400">
+                Share your NEXORA ID <strong className="text-white">{user.nexoraId}</strong> with friends so they can add you from the Friends tab.
+              </p>
+
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(user.nexoraId);
+                  setCopiedId(true);
+                  setTimeout(() => setCopiedId(false), 1600);
+                }}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {copiedId ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                <span>{copiedId ? 'Copied NEXORA ID' : 'Copy NEXORA ID'}</span>
+              </button>
+            </div>
+            <div className="text-xs text-zinc-500 flex items-center gap-1.5">
+              <Globe className="w-3.5 h-3.5" />
+              <span>Your unique ID works across web and Android mobile.</span>
+            </div>
+          </div>
         ) : (
           <div className="flex-1 overflow-y-auto p-6 space-y-6">
             {notice && (

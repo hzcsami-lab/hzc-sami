@@ -1,6 +1,9 @@
 import type {
+  ActivityStatusRecord,
+  ApkReleaseRecord,
   AuditLogRecord,
   AvatarDecorationId,
+  BalanceDepositRequest,
   BkashPaymentOrder,
   BookmarkRecord,
   CallHistoryRecord,
@@ -8,8 +11,14 @@ import type {
   ChannelPermission,
   ChannelRecord,
   ChannelType,
+  ChatThemeId,
   CommunityEventRecord,
+  CustomEmojiRecord,
+  CustomStickerRecord,
   DmThreadRecord,
+  EduAiMessage,
+  EduAiThreadRecord,
+  EmergencyAlertRecord,
   FriendshipRecord,
   GiveawayRecord,
   GroupDmRecord,
@@ -20,22 +29,29 @@ import type {
   MessageRecord,
   NameEffectId,
   NotificationPrefs,
+  NotificationRecord,
   OwnerServerSummary,
   OwnerStatusInfo,
   PlatformRole,
   PresenceStatus,
+  PrivacySettings,
   ProfileThemeId,
+  PublicProfileStory,
   PublicUser,
   PurchaseRecord,
+  RankDefinition,
   ReactionRoleBinding,
   RefundRequestRecord,
   ScheduledMessageRecord,
   SecurityLogRecord,
+  ServerCategory,
+  ServerInviteRecord,
   ServerPermissionFlag,
   ServerRecord,
   ServerRoleRecord,
   ServerStatus,
   ServerVisibility,
+  SocialLinks,
   StoreCategoryId,
   StoreOverview,
   StoreProductRecord,
@@ -43,6 +59,7 @@ import type {
   SupportTicketRecord,
   UserReportRecord,
   UserSessionRecord,
+  WalletSummary,
   WalletTransaction,
   WorkspaceSnapshot,
 } from '../types';
@@ -115,11 +132,51 @@ export const NAME_EFFECTS: Record<NameEffectId, { label: string; className: stri
   aurora_prism: { label: 'Aurora Prism', className: 'nexora-name-aurora_prism' },
 };
 
+export const CHAT_THEMES: Record<
+  ChatThemeId,
+  { label: string; bgClass: string; bubbleSelfClass: string; previewHex: string }
+> = {
+  obsidian: {
+    label: 'Obsidian Default',
+    bgClass: 'bg-[#18191D]',
+    bubbleSelfClass: 'bg-[#6D5DF6]/15 border-[#6D5DF6]/25',
+    previewHex: '#18191D',
+  },
+  violet_glow: {
+    label: 'Violet Nebula',
+    bgClass: 'bg-gradient-to-b from-[#1E1733] via-[#171624] to-[#131419]',
+    bubbleSelfClass: 'bg-[#7C3AED]/20 border-[#7C3AED]/30',
+    previewHex: '#4C1D95',
+  },
+  cobalt_grid: {
+    label: 'Cobalt Horizon',
+    bgClass: 'bg-gradient-to-b from-[#111E36] via-[#131926] to-[#11131A]',
+    bubbleSelfClass: 'bg-[#2563EB]/20 border-[#3B82F6]/30',
+    previewHex: '#1E3A8A',
+  },
+  cyber_teal: {
+    label: 'Cyan Matrix',
+    bgClass: 'bg-gradient-to-b from-[#0E242E] via-[#131B24] to-[#111419]',
+    bubbleSelfClass: 'bg-[#06B6D4]/15 border-[#22D3EE]/30',
+    previewHex: '#155E75',
+  },
+  midnight_rose: {
+    label: 'Midnight Plum',
+    bgClass: 'bg-gradient-to-b from-[#2A152E] via-[#1B1422] to-[#131218]',
+    bubbleSelfClass: 'bg-[#C026D3]/15 border-[#E879F9]/25',
+    previewHex: '#701A75',
+  },
+};
+
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
 
 export function resolveApiUrl(path: string): string {
   if (/^https?:\/\//.test(path)) return path;
   return API_BASE ? `${API_BASE}${path}` : path;
+}
+
+export function resolveApkDownloadUrl(): string {
+  return resolveApiUrl('/api/apk/download');
 }
 
 export function resolveWsUrl(pathWithQuery: string): string {
@@ -291,7 +348,7 @@ export const api = {
   },
   uploadImage(
     dataUrl: string,
-    purpose: 'chat' | 'avatar' | 'banner' | 'server_icon' | 'audio' | 'file' | 'support' = 'chat'
+    purpose: 'chat' | 'avatar' | 'banner' | 'server_icon' | 'audio' | 'file' | 'support' | 'story' = 'chat'
   ): Promise<{ url: string; mimeType?: string; sizeBytes?: number; kind?: 'image' | 'audio' | 'file' }> {
     return request('/api/uploads', { method: 'POST', body: JSON.stringify({ dataUrl, purpose }) });
   },
@@ -311,7 +368,23 @@ export const api = {
   }): Promise<{ user: PublicUser }> {
     return request('/api/profile', { method: 'PATCH', body: JSON.stringify(payload) });
   },
-  updateNotificationPrefs(payload: { dnd?: boolean; soundEnabled?: boolean; toggleMuteTargetId?: string }): Promise<{ notificationPrefs: NotificationPrefs }> {
+  updatePrivacySettings(payload: Partial<PrivacySettings>): Promise<{ privacySettings: PrivacySettings; user: PublicUser }> {
+    return request('/api/profile/privacy', { method: 'PATCH', body: JSON.stringify(payload) });
+  },
+  updateExtendedProfile(payload: {
+    chatTheme?: ChatThemeId;
+    activityStatus?: { type: ActivityStatusRecord['type']; label: string } | null;
+    socialLinks?: SocialLinks;
+    favoriteGames?: string[];
+  }): Promise<{ user: PublicUser }> {
+    return request('/api/profile/extended', { method: 'PATCH', body: JSON.stringify(payload) });
+  },
+  updateNotificationPrefs(payload: {
+    dnd?: boolean;
+    soundEnabled?: boolean;
+    browserPushEnabled?: boolean;
+    toggleMuteTargetId?: string;
+  }): Promise<{ notificationPrefs: NotificationPrefs }> {
     return request('/api/notifications/preferences', { method: 'PATCH', body: JSON.stringify(payload) });
   },
 
@@ -396,14 +469,34 @@ export const api = {
   },
   getWallet(): Promise<{
     bkashNumber: string;
+    balanceBdt: number;
+    totalCreditedBdt: number;
+    totalSpentBdt: number;
+    deposits: BalanceDepositRequest[];
     orders: BkashPaymentOrder[];
     transactions: WalletTransaction[];
     refunds: RefundRequestRecord[];
     nitroTier: string;
     nitroExpiresAt: string | null;
     boostCredits: number;
+    storeCreditOnlyNotice: string;
   }> {
     return request('/api/wallet');
+  },
+  submitBalanceDeposit(payload: {
+    amountBdt: number;
+    senderNumber: string;
+    trxId: string;
+    notes?: string;
+  }): Promise<{ deposit: BalanceDepositRequest }> {
+    return request('/api/wallet/deposits', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  purchaseWithBalance(productId: string): Promise<{
+    user: PublicUser;
+    wallet: WalletSummary;
+    product: StoreProductRecord;
+  }> {
+    return request('/api/store/purchase-with-balance', { method: 'POST', body: JSON.stringify({ productId }) });
   },
   submitRefundRequest(payload: { orderId: string; reason: string }): Promise<{ refund: RefundRequestRecord }> {
     return request('/api/wallet/refunds', { method: 'POST', body: JSON.stringify(payload) });
@@ -565,7 +658,15 @@ export const api = {
   joinServerBySlug(slug: string): Promise<{ server: ServerRecord; channels: ChannelRecord[]; members: PublicUser[] }> {
     return request(`/api/servers/slug/${encodeURIComponent(slug)}/join`, { method: 'POST' });
   },
-  createServer(payload: { name: string; iconUrl?: string | null; iconColor?: string; visibility?: ServerVisibility; template?: 'community' | 'blank' }): Promise<{ server: ServerRecord; channels: ChannelRecord[]; categories?: ChannelCategoryRecord[]; roles?: ServerRoleRecord[] }> {
+  createServer(payload: {
+    name: string;
+    iconUrl?: string | null;
+    iconColor?: string;
+    visibility?: ServerVisibility;
+    category?: ServerCategory;
+    description?: string;
+    template?: 'community' | 'blank';
+  }): Promise<{ server: ServerRecord; channels: ChannelRecord[]; categories?: ChannelCategoryRecord[]; roles?: ServerRoleRecord[] }> {
     return request('/api/servers', { method: 'POST', body: JSON.stringify(payload) });
   },
   updateServer(
@@ -577,7 +678,11 @@ export const api = {
       iconColor?: string;
       themeAccent?: string;
       slug?: string | null;
+      category?: ServerCategory;
+      description?: string;
       welcomeMessage?: string;
+      rules?: string[];
+      requireRulesAcceptance?: boolean;
       autoModKeywords?: string[];
       visibility?: ServerVisibility;
       regenerateInvite?: boolean;
@@ -587,6 +692,207 @@ export const api = {
   },
   deleteServer(serverId: string): Promise<{ deleted: boolean; serverId: string }> {
     return request(`/api/servers/${serverId}`, { method: 'DELETE' });
+  },
+
+  // Password Reset (Real 2FA / Owner One-Time Token)
+  requestPasswordReset(identifier: string): Promise<{
+    ok: boolean;
+    username: string;
+    nexoraId: string;
+    method: '2fa' | 'owner_token';
+    message: string;
+  }> {
+    return request('/api/auth/password-reset/request', { method: 'POST', body: JSON.stringify({ identifier }) });
+  },
+  confirmPasswordReset(payload: { identifier: string; resetCode: string; newPassword: string }): Promise<{ ok: boolean; message: string }> {
+    return request('/api/auth/password-reset/confirm', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  issueOwnerResetToken(userId: string): Promise<{ token: string; expiresInMinutes: number; username: string }> {
+    return request(`/api/owner/users/${userId}/reset-token`, { method: 'POST' });
+  },
+
+  // Notifications Inbox
+  getNotifications(): Promise<{ notifications: NotificationRecord[] }> {
+    return request('/api/notifications');
+  },
+  markNotificationRead(id: string): Promise<{ notification: NotificationRecord }> {
+    return request(`/api/notifications/${id}/read`, { method: 'POST' });
+  },
+  markAllNotificationsRead(): Promise<{ ok: boolean }> {
+    return request('/api/notifications/read-all', { method: 'POST' });
+  },
+  clearNotifications(): Promise<{ cleared: boolean }> {
+    return request('/api/notifications', { method: 'DELETE' });
+  },
+
+  // Ranks Management & Owner Balance Controls
+  getRanks(): Promise<{ ranks: RankDefinition[] }> {
+    return request('/api/ranks');
+  },
+  createOwnerRank(payload: {
+    name: string;
+    icon: string;
+    color: string;
+    bgGradient?: string;
+    priceBdt: number;
+    durationDays?: number | null;
+    purchasable: boolean;
+    description?: string;
+  }): Promise<{ rank: RankDefinition }> {
+    return request('/api/owner/ranks', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  updateOwnerRank(rankId: string, payload: Partial<RankDefinition>): Promise<{ rank: RankDefinition }> {
+    return request(`/api/owner/ranks/${rankId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+  },
+  assignUserRank(userId: string, payload: { rankId: string; action: 'assign' | 'revoke'; durationDays?: number | null }): Promise<{ user: PublicUser }> {
+    return request(`/api/owner/users/${userId}/ranks`, { method: 'POST', body: JSON.stringify(payload) });
+  },
+  getOwnerDeposits(): Promise<{ deposits: BalanceDepositRequest[] }> {
+    return request('/api/owner/deposits');
+  },
+  approveBalanceDeposit(depositId: string): Promise<{ deposit: BalanceDepositRequest }> {
+    return request(`/api/owner/deposits/${depositId}/approve`, { method: 'POST' });
+  },
+  rejectBalanceDeposit(depositId: string, reason: string): Promise<{ deposit: BalanceDepositRequest }> {
+    return request(`/api/owner/deposits/${depositId}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
+  },
+  adjustOwnerUserBalance(userId: string, payload: { action: 'add' | 'deduct'; amountBdt: number; reason: string }): Promise<{ balanceBdt: number; user: PublicUser }> {
+    return request(`/api/owner/users/${userId}/balance`, { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  // Server Discovery, Custom Invites & Rules Verification
+  discoverServers(filters?: { q?: string; category?: string }): Promise<{
+    servers: Array<{
+      id: string;
+      name: string;
+      iconUrl: string | null;
+      bannerUrl: string | null;
+      iconColor: string;
+      slug: string | null;
+      category: ServerCategory;
+      description: string;
+      ownerId: string;
+      ownerUsername: string;
+      memberCount: number;
+      boostCount: number;
+      boostLevel: number;
+      verifiedBadge: boolean;
+      requireRulesAcceptance: boolean;
+      rulesCount: number;
+      alreadyMember: boolean;
+    }>;
+  }> {
+    const params = new URLSearchParams();
+    if (filters?.q?.trim()) params.set('q', filters.q.trim());
+    if (filters?.category && filters.category !== 'All') params.set('category', filters.category);
+    const qs = params.toString();
+    return request(`/api/servers/discover${qs ? `?${qs}` : ''}`);
+  },
+  getServerInvites(serverId: string): Promise<{ invites: ServerInviteRecord[] }> {
+    return request(`/api/servers/${serverId}/invites`);
+  },
+  createServerInvite(serverId: string, payload: { maxUses?: number | null; expiresInHours?: number | null }): Promise<{ invite: ServerInviteRecord }> {
+    return request(`/api/servers/${serverId}/invites`, { method: 'POST', body: JSON.stringify(payload) });
+  },
+  deleteServerInvite(serverId: string, inviteId: string): Promise<{ deleted: boolean }> {
+    return request(`/api/servers/${serverId}/invites/${inviteId}`, { method: 'DELETE' });
+  },
+  acceptServerRules(serverId: string): Promise<{ server: ServerRecord }> {
+    return request(`/api/servers/${serverId}/accept-rules`, { method: 'POST' });
+  },
+
+  // Profile Stories (24h auto-expire, real viewers)
+  getStories(): Promise<{ stories: PublicProfileStory[] }> {
+    return request('/api/stories');
+  },
+  createStory(payload: { mediaUrl: string; mediaType: 'image' | 'video'; caption?: string }): Promise<{ story: PublicProfileStory }> {
+    return request('/api/stories', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  viewStory(storyId: string): Promise<{ story: PublicProfileStory }> {
+    return request(`/api/stories/${storyId}/view`, { method: 'POST' });
+  },
+  deleteStory(storyId: string): Promise<{ deleted: boolean; storyId: string }> {
+    return request(`/api/stories/${storyId}`, { method: 'DELETE' });
+  },
+
+  // APK Release & Owner Upload
+  getLatestApk(): Promise<{ apkRelease: ApkReleaseRecord | null }> {
+    return request('/api/apk/latest');
+  },
+  uploadOwnerApk(payload: { version: string; fileName: string; releaseNotes: string; dataBase64: string }): Promise<{ apkRelease: ApkReleaseRecord }> {
+    return request('/api/owner/apk', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  deleteOwnerApk(): Promise<{ deleted: boolean }> {
+    return request('/api/owner/apk', { method: 'DELETE' });
+  },
+
+  // Emergency Alerts
+  getEmergencyAlerts(): Promise<{ alerts: EmergencyAlertRecord[] }> {
+    return request('/api/emergency-alerts');
+  },
+  getOwnerEmergencyAlerts(): Promise<{ alerts: EmergencyAlertRecord[] }> {
+    return request('/api/owner/emergency-alerts');
+  },
+  broadcastEmergencyAlert(payload: {
+    title: string;
+    message: string;
+    severity: EmergencyAlertRecord['severity'];
+    targetUserIds?: string[] | null;
+  }): Promise<{ alert: EmergencyAlertRecord }> {
+    return request('/api/owner/emergency-alerts', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  updateOwnerEmergencyAlert(alertId: string, active: boolean): Promise<{ alert: EmergencyAlertRecord }> {
+    return request(`/api/owner/emergency-alerts/${alertId}`, { method: 'PATCH', body: JSON.stringify({ active }) });
+  },
+  acknowledgeEmergencyAlert(alertId: string): Promise<{ alert: EmergencyAlertRecord }> {
+    return request(`/api/emergency-alerts/${alertId}/ack`, { method: 'POST' });
+  },
+  dismissEmergencyAlert(alertId: string): Promise<{ alert: EmergencyAlertRecord }> {
+    return request(`/api/emergency-alerts/${alertId}/dismiss`, { method: 'POST' });
+  },
+
+  // Custom Emojis & Stickers
+  getCustomAssets(): Promise<{ customEmojis: CustomEmojiRecord[]; customStickers: CustomStickerRecord[] }> {
+    return request('/api/custom-assets');
+  },
+  uploadCustomAsset(payload: { kind: 'emoji' | 'sticker'; name: string; dataUrl: string; serverId?: string | null }): Promise<{
+    customEmojis: CustomEmojiRecord[];
+    customStickers: CustomStickerRecord[];
+  }> {
+    return request('/api/custom-assets', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  deleteCustomAsset(kind: 'emoji' | 'sticker', id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/custom-assets/${kind}/${id}`, { method: 'DELETE' });
+  },
+
+  // Authorized Global Search & Educational AI Tutor
+  globalSearch(params: { q?: string; author?: string; scope?: string; from?: string; to?: string }): Promise<{
+    messages: Array<MessageRecord & { authorUsername: string; authorAvatarUrl: string; contextLabel: string; serverId?: string }>;
+    users: PublicUser[];
+    servers: Array<{ id: string; name: string; iconUrl: string | null; iconColor: string; visibility: ServerVisibility; memberCount: number; isMember: boolean }>;
+  }> {
+    const sp = new URLSearchParams();
+    if (params.q?.trim()) sp.set('q', params.q.trim());
+    if (params.author?.trim()) sp.set('author', params.author.trim());
+    if (params.scope && params.scope !== 'all') sp.set('scope', params.scope);
+    if (params.from) sp.set('from', params.from);
+    if (params.to) sp.set('to', params.to);
+    return request(`/api/search?${sp.toString()}`);
+  },
+  getEduAiThreads(): Promise<{ threads: EduAiThreadRecord[] }> {
+    return request('/api/edu-ai/threads');
+  },
+  createEduAiThread(payload: { subject: string; level: string; language: 'en' | 'bn'; title?: string }): Promise<{ thread: EduAiThreadRecord }> {
+    return request('/api/edu-ai/threads', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  deleteEduAiThread(threadId: string): Promise<{ deleted: boolean }> {
+    return request(`/api/edu-ai/threads/${threadId}`, { method: 'DELETE' });
+  },
+  askEduAi(
+    threadId: string,
+    payload: { prompt: string; mode?: 'explain' | 'steps' | 'quiz'; subject?: string; level?: string; language?: 'en' | 'bn' }
+  ): Promise<{ thread: EduAiThreadRecord; answer: EduAiMessage }> {
+    return request(`/api/edu-ai/threads/${threadId}/ask`, { method: 'POST', body: JSON.stringify(payload) });
   },
   joinServer(inviteCode: string): Promise<{ server: ServerRecord; channels: ChannelRecord[]; categories?: ChannelCategoryRecord[]; roles?: ServerRoleRecord[]; members: PublicUser[]; alreadyMember?: boolean }> {
     return request('/api/servers/join', { method: 'POST', body: JSON.stringify({ inviteCode }) });
