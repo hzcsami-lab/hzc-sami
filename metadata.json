@@ -1,0 +1,6 @@
+{
+  "name": "NEXORA CHAT",
+  "description": "Your Community. Your Space. Real-time community servers, channels, friends, and direct messaging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
