@@ -240,6 +240,9 @@ export default function App() {
         }
       }
 
+      if (data.token) {
+        setStoredToken(data.token);
+      }
       setCurrentUser(data.user);
       currentUserRef.current = data.user;
       setServers(data.servers);
@@ -1293,10 +1296,10 @@ export default function App() {
               [msg.targetId]: upsertMessage(prev[msg.targetId] || [], msg),
             }));
           }}
-          onMessageSendFailed={(tempId) => {
+          onMessageSendFailed={(failedTargetId, tempId) => {
             setMessagesByTarget((prev) => ({
               ...prev,
-              [currentChatTarget.id]: (prev[currentChatTarget.id] || []).filter(
+              [failedTargetId]: (prev[failedTargetId] || []).filter(
                 (m) => m.id !== tempId
               ),
             }));

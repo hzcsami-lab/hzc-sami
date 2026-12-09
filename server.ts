@@ -138,10 +138,12 @@ function isSecureRequest(req: http.IncomingMessage): boolean {
 
 function setSessionCookie(req: Request, res: Response, token: string): void {
   const secure = isSecureRequest(req);
+  const expiresAt = new Date(Date.now() + SESSION_MAX_AGE_SECONDS * 1000).toUTCString();
   const attrs = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     `Max-Age=${SESSION_MAX_AGE_SECONDS}`,
+    `Expires=${expiresAt}`,
     'HttpOnly',
     secure ? 'SameSite=None' : 'SameSite=Lax',
   ];
@@ -157,6 +159,7 @@ function clearSessionCookie(req: Request, res: Response): void {
     `${SESSION_COOKIE_NAME}=`,
     'Path=/',
     'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
     'HttpOnly',
     secure ? 'SameSite=None' : 'SameSite=Lax',
   ];
@@ -1792,6 +1795,7 @@ async function startServer(): Promise<void> {
     const unreadCounts = computeUnreadCounts(user.id);
 
     res.json({
+      token: signToken(user.id),
       user: toPublicUser(user),
       servers,
       channels,

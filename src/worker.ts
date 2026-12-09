@@ -400,10 +400,14 @@ function sessionCookieHeader(
   clear = false
 ): string {
   const secure = isSecureWorkerRequest(request, env);
+  const expiresAt = clear
+    ? 'Thu, 01 Jan 1970 00:00:00 GMT'
+    : new Date(Date.now() + SESSION_MAX_AGE_SECONDS * 1000).toUTCString();
   const attrs = [
     `${SESSION_COOKIE_NAME}=${clear ? '' : encodeURIComponent(token)}`,
     'Path=/',
     `Max-Age=${clear ? 0 : SESSION_MAX_AGE_SECONDS}`,
+    `Expires=${expiresAt}`,
     'HttpOnly',
     secure ? 'SameSite=None' : 'SameSite=Lax',
   ];
@@ -2020,6 +2024,7 @@ export class NexoraStoreDO {
       const unreadCounts = this.computeUnreadCounts(user.id);
 
       return jsonResponse({
+        token: await this.signToken(user.id),
         user: this.toPublicUser(user),
         servers,
         channels,

@@ -88,22 +88,27 @@ export async function waitForRestoredFirebaseToken(): Promise<string | null> {
   if (!isFirebaseConfigured()) return null;
   try {
     const auth = await getFirebaseAuthWithPersistence();
-    const user = await new Promise<User | null>((resolve) => {
-      const timer = window.setTimeout(() => resolve(auth.currentUser), 4000);
-      const unsub = onAuthStateChanged(
-        auth,
-        (u) => {
-          window.clearTimeout(timer);
-          unsub();
-          resolve(u);
-        },
-        () => {
-          window.clearTimeout(timer);
-          unsub();
-          resolve(null);
-        }
-      );
-    });
+    if (typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
+    }
+    const user =
+      auth.currentUser ??
+      (await new Promise<User | null>((resolve) => {
+        const timer = window.setTimeout(() => resolve(auth.currentUser), 4000);
+        const unsub = onAuthStateChanged(
+          auth,
+          (u) => {
+            window.clearTimeout(timer);
+            unsub();
+            resolve(u);
+          },
+          () => {
+            window.clearTimeout(timer);
+            unsub();
+            resolve(null);
+          }
+        );
+      }));
     if (!user) return null;
     return await user.getIdToken();
   } catch {

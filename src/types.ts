@@ -177,6 +177,7 @@ export interface StoreOverview {
 }
 
 export interface WorkspaceSnapshot {
+  token?: string;
   user: PublicUser;
   servers: ServerRecord[];
   channels: ChannelRecord[];

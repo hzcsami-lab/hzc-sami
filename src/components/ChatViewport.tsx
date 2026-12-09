@@ -23,7 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { api, readFileAsDataUrl } from '../lib/api';
+import { api, readFileAsDataUrl, resolveApiUrl } from '../lib/api';
 import type { ChannelRecord, MessageRecord, PublicUser, ServerRecord } from '../types';
 import { Avatar, STATUS_LABELS } from './Avatar';
 
@@ -47,7 +47,7 @@ interface ChatViewportProps {
   onSelectUser: (user: PublicUser) => void;
   onOptimisticMessage: (message: MessageRecord) => void;
   onMessageSent: (message: MessageRecord) => void;
-  onMessageSendFailed: (tempId: string) => void;
+  onMessageSendFailed: (targetId: string, tempId: string) => void;
   onMessageUpdated: (message: MessageRecord) => void;
   onMessageDeleted: (messageId: string) => void;
 }
@@ -107,6 +107,8 @@ export function ChatViewport({
   const sendingRef = useRef(false);
 
   const activeTargetId = mode === 'channel' ? channel?.id : dmThreadId;
+  const activeTargetIdRef = useRef(activeTargetId);
+  activeTargetIdRef.current = activeTargetId;
   const serverReadOnly = mode === 'channel' && Boolean(server && server.status !== 'active');
   const isRestrictedChannel =
     serverReadOnly ||
@@ -177,6 +179,7 @@ export function ChatViewport({
       return;
     }
 
+    const sendTargetId = activeTargetId;
     const imageSnapshot = pendingImageDataUrl;
     const replySnapshot = replyTo;
     const clientNonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
@@ -190,7 +193,7 @@ export function ChatViewport({
       id: tempId,
       clientNonce,
       targetType: mode,
-      targetId: activeTargetId,
+      targetId: sendTargetId,
       authorId: currentUser.id,
       content,
       imageUrl: imageSnapshot || null,
@@ -219,7 +222,7 @@ export function ChatViewport({
         const up = await api.uploadImage(imageSnapshot);
         uploadedUrl = up.url;
       }
-      const res = await api.sendMessage(mode, activeTargetId, {
+      const res = await api.sendMessage(mode, sendTargetId, {
         content,
         imageUrl: uploadedUrl,
         replyToId: replySnapshot?.id || null,
@@ -227,11 +230,13 @@ export function ChatViewport({
       });
       onMessageSent(res.message);
     } catch (err) {
-      onMessageSendFailed(tempId);
-      setDraft((prev) => prev || content);
-      if (imageSnapshot) setPendingImageDataUrl((prev) => prev || imageSnapshot);
-      if (replySnapshot) setReplyTo((prev) => prev || replySnapshot);
-      setError(err instanceof Error ? err.message : 'Failed to send message.');
+      onMessageSendFailed(sendTargetId, tempId);
+      if (activeTargetIdRef.current === sendTargetId) {
+        setDraft((prev) => prev || content);
+        if (imageSnapshot) setPendingImageDataUrl((prev) => prev || imageSnapshot);
+        if (replySnapshot) setReplyTo((prev) => prev || replySnapshot);
+        setError(err instanceof Error ? err.message : 'Failed to send message.');
+      }
     } finally {
       sendingRef.current = false;
       setSending(false);
@@ -395,6 +400,20 @@ export function ChatViewport({
 
       {/* Message Stream */}
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-1">
+        {messagesError && visibleMessages.length > 0 && (
+          <div className="mb-3 px-3.5 py-2 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-between gap-3 text-xs text-rose-300">
+            <span>{messagesError}</span>
+            {onRetryMessages && (
+              <button
+                type="button"
+                onClick={onRetryMessages}
+                className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-white font-medium shrink-0 cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
         {loadingMessages && visibleMessages.length === 0 ? (
           <div className="h-full flex items-center justify-center">
             <div className="flex items-center gap-2.5 text-sm text-zinc-400">
@@ -649,22 +668,27 @@ export function ChatViewport({
                       )
                     )}
 
-                    {msg.imageUrl && (
+                    {msg.imageUrl && (() => {
+                      const resolvedImage = msg.imageUrl.startsWith('/uploads/')
+                        ? resolveApiUrl(msg.imageUrl)
+                        : msg.imageUrl;
+                      return (
                       <div className="mt-2">
                         <button
                           type="button"
-                          onClick={() => setLightboxUrl(msg.imageUrl)}
+                          onClick={() => setLightboxUrl(resolvedImage)}
                           className="block rounded-xl overflow-hidden border border-white/10 max-w-sm max-h-72 bg-[#111214] cursor-pointer hover:border-white/25 transition-colors"
                         >
                           <img
-                            src={msg.imageUrl}
+                            src={resolvedImage}
                             alt="Shared attachment"
                             referrerPolicy="no-referrer"
                             className="max-h-72 w-auto object-contain"
                           />
                         </button>
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {confirmDeleteId === msg.id && (
                       <div className="mt-2 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs">
