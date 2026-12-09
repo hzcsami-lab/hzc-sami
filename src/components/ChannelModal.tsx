@@ -1,10 +1,13 @@
 import { useState, type FormEvent } from 'react';
-import { Hash, Loader2, Lock, Trash2, Users, X } from 'lucide-react';
+import { Clock, Hash, Loader2, Lock, Trash2, Users, Volume2, X } from 'lucide-react';
 import { api } from '../lib/api';
-import type { ChannelPermission, ChannelRecord } from '../types';
+import type { ChannelCategoryRecord, ChannelPermission, ChannelRecord, ChannelType } from '../types';
 
 interface ChannelModalProps {
   serverId: string;
+  categories?: ChannelCategoryRecord[];
+  defaultType?: ChannelType;
+  defaultCategoryId?: string | null;
   channel?: ChannelRecord | null;
   canDelete: boolean;
   onClose: () => void;
@@ -15,6 +18,9 @@ interface ChannelModalProps {
 
 export function ChannelModal({
   serverId,
+  categories = [],
+  defaultType = 'text',
+  defaultCategoryId = null,
   channel,
   canDelete,
   onClose,
@@ -24,9 +30,13 @@ export function ChannelModal({
 }: ChannelModalProps) {
   const [name, setName] = useState(channel?.name || '');
   const [description, setDescription] = useState(channel?.description || '');
+  const [channelType, setChannelType] = useState<ChannelType>(channel?.type || defaultType);
+  const [categoryId, setCategoryId] = useState<string>(channel?.categoryId || defaultCategoryId || '');
   const [permission, setPermission] = useState<ChannelPermission>(
     channel?.permission || 'everyone'
   );
+  const [isTemporary, setIsTemporary] = useState(Boolean(channel?.isTemporary));
+  const [ttlMinutes, setTtlMinutes] = useState(60);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +53,7 @@ export function ChannelModal({
           name,
           description,
           permission,
+          categoryId: categoryId || null,
         });
         onUpdated(res.channel);
       } else {
@@ -50,6 +61,10 @@ export function ChannelModal({
           name,
           description,
           permission,
+          type: channelType,
+          categoryId: categoryId || null,
+          isTemporary,
+          ttlMinutes: isTemporary ? ttlMinutes : undefined,
         });
         onCreated(res.channel);
       }
@@ -85,22 +100,68 @@ export function ChannelModal({
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.06]">
           <h3 className="font-display text-lg font-bold text-white">
-            {isEdit ? `Edit #${channel?.name}` : 'Create Text Channel'}
+            {isEdit
+              ? `Edit ${channel?.type === 'voice' ? 'Voice' : '#'}${channel?.name}`
+              : channelType === 'voice'
+              ? 'Create Voice Channel'
+              : 'Create Text Channel'}
           </h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 cursor-pointer"
+            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
           {error && (
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs">
               {error}
+            </div>
+          )}
+
+          {!isEdit && (
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-zinc-300">Channel Type</span>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setChannelType('text')}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    channelType === 'text'
+                      ? 'bg-[#6D5DF6]/15 border-[#6D5DF6] text-white'
+                      : 'bg-[#111214] border-white/10 text-zinc-300 hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Hash className="w-3.5 h-3.5 text-[#6D5DF6]" />
+                    <span>Text Channel</span>
+                  </div>
+                  <div className="text-[11px] text-zinc-400 mt-1">
+                    Messages, polls, files & threads
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChannelType('voice')}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    channelType === 'voice'
+                      ? 'bg-[#06B6D4]/15 border-[#06B6D4] text-white'
+                      : 'bg-[#111214] border-white/10 text-zinc-300 hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Volume2 className="w-3.5 h-3.5 text-[#22D3EE]" />
+                    <span>Voice Channel</span>
+                  </div>
+                  <div className="text-[11px] text-zinc-400 mt-1">
+                    Live WebRTC audio, video & screen share
+                  </div>
+                </button>
+              </div>
             </div>
           )}
 
@@ -109,7 +170,11 @@ export function ChannelModal({
               Channel Name
             </label>
             <div className="relative">
-              <Hash className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              {channelType === 'voice' ? (
+                <Volume2 className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              ) : (
+                <Hash className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              )}
               <input
                 id="chn-name"
                 type="text"
@@ -117,11 +182,32 @@ export function ChannelModal({
                 maxLength={32}
                 value={name}
                 onChange={(e) => setName(e.target.value.toLowerCase().replace(/\s+/g, '-'))}
-                placeholder="design-critique"
+                placeholder={channelType === 'voice' ? 'squad-lounge' : 'design-critique'}
                 className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#6D5DF6]"
               />
             </div>
           </div>
+
+          {categories.length > 0 && (
+            <div className="space-y-1.5">
+              <label htmlFor="chn-cat" className="block text-xs font-medium text-zinc-300">
+                Category
+              </label>
+              <select
+                id="chn-cat"
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-sm text-white focus:outline-none focus:border-[#6D5DF6]"
+              >
+                <option value="">Uncategorized</option>
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <label htmlFor="chn-desc" className="block text-xs font-medium text-zinc-300">
@@ -138,46 +224,80 @@ export function ChannelModal({
             />
           </div>
 
-          <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-zinc-300">Posting Permissions</span>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setPermission('everyone')}
-                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                  permission === 'everyone'
-                    ? 'bg-[#6D5DF6]/15 border-[#6D5DF6] text-white'
-                    : 'bg-[#111214] border-white/10 text-zinc-300 hover:border-white/20'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Users className="w-3.5 h-3.5 text-[#3B82F6]" />
-                  <span>All Members</span>
-                </div>
-                <div className="text-[11px] text-zinc-400 mt-1">
-                  Everyone in the server can post.
-                </div>
-              </button>
+          {channelType === 'text' && (
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-zinc-300">Posting Permissions</span>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPermission('everyone')}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    permission === 'everyone'
+                      ? 'bg-[#6D5DF6]/15 border-[#6D5DF6] text-white'
+                      : 'bg-[#111214] border-white/10 text-zinc-300 hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Users className="w-3.5 h-3.5 text-[#3B82F6]" />
+                    <span>All Members</span>
+                  </div>
+                  <div className="text-[11px] text-zinc-400 mt-1">
+                    Everyone in the server can post.
+                  </div>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setPermission('owner_only')}
-                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                  permission === 'owner_only'
-                    ? 'bg-[#6D5DF6]/15 border-[#6D5DF6] text-white'
-                    : 'bg-[#111214] border-white/10 text-zinc-300 hover:border-white/20'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Lock className="w-3.5 h-3.5 text-[#6D5DF6]" />
-                  <span>Owner Only</span>
-                </div>
-                <div className="text-[11px] text-zinc-400 mt-1">
-                  Members can read & react only.
-                </div>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setPermission('owner_only')}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    permission === 'owner_only'
+                      ? 'bg-[#6D5DF6]/15 border-[#6D5DF6] text-white'
+                      : 'bg-[#111214] border-white/10 text-zinc-300 hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Lock className="w-3.5 h-3.5 text-[#6D5DF6]" />
+                    <span>Owner Only</span>
+                  </div>
+                  <div className="text-[11px] text-zinc-400 mt-1">
+                    Members can read & react only.
+                  </div>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
+
+          {!isEdit && (
+            <div className="p-3 rounded-xl bg-[#111214] border border-white/[0.06] space-y-2">
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <span className="flex items-center gap-2 text-xs font-medium text-zinc-200">
+                  <Clock className="w-3.5 h-3.5 text-[#22D3EE]" />
+                  Temporary Auto-Expiring Channel
+                </span>
+                <input
+                  type="checkbox"
+                  checked={isTemporary}
+                  onChange={(e) => setIsTemporary(e.target.checked)}
+                  className="accent-[#6D5DF6] w-4 h-4 cursor-pointer"
+                />
+              </label>
+              {isTemporary && (
+                <div className="flex items-center gap-2 text-xs text-zinc-400 pt-1">
+                  <span>Auto-delete after</span>
+                  <select
+                    value={ttlMinutes}
+                    onChange={(e) => setTtlMinutes(Number(e.target.value))}
+                    className="px-2 py-1 rounded-lg bg-[#18191D] border border-white/10 text-white text-xs"
+                  >
+                    <option value={15}>15 minutes</option>
+                    <option value={60}>1 hour</option>
+                    <option value={360}>6 hours</option>
+                    <option value={1440}>24 hours</option>
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex items-center justify-between pt-2">
             {isEdit && canDelete ? (

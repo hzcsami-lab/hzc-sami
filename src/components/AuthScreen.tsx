@@ -33,6 +33,11 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [backdropFailed, setBackdropFailed] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState<{
+    challengeToken: string;
+    username: string;
+  } | null>(null);
+  const [totpCode, setTotpCode] = useState('');
   const firebaseEnabled = isFirebaseConfigured();
 
   async function handleSubmit(e: FormEvent) {
@@ -40,6 +45,16 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     setError(null);
     setLoading(true);
     try {
+      if (twoFactorChallenge) {
+        const res = await api.verifyLoginTwoFactor({
+          challengeToken: twoFactorChallenge.challengeToken,
+          code: totpCode.trim(),
+        });
+        setStoredToken(res.token);
+        onAuthenticated(res.user);
+        return;
+      }
+
       if (mode === 'login') {
         if (firebaseEnabled && identifier.includes('@')) {
           try {
@@ -52,8 +67,17 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             // Fall back to server credential check in case account was created directly on backend
             try {
               const res = await api.login({ identifier, password });
-              setStoredToken(res.token);
-              onAuthenticated(res.user);
+              if (res.requiresTwoFactor && res.challengeToken) {
+                setTwoFactorChallenge({
+                  challengeToken: res.challengeToken,
+                  username: res.username || identifier,
+                });
+                return;
+              }
+              if (res.token && res.user) {
+                setStoredToken(res.token);
+                onAuthenticated(res.user);
+              }
               return;
             } catch {
               throw fbErr;
@@ -61,8 +85,17 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           }
         }
         const res = await api.login({ identifier, password });
-        setStoredToken(res.token);
-        onAuthenticated(res.user);
+        if (res.requiresTwoFactor && res.challengeToken) {
+          setTwoFactorChallenge({
+            challengeToken: res.challengeToken,
+            username: res.username || identifier,
+          });
+          return;
+        }
+        if (res.token && res.user) {
+          setStoredToken(res.token);
+          onAuthenticated(res.user);
+        }
       } else {
         if (firebaseEnabled) {
           const { idToken } = await registerWithFirebase(email.trim(), password, username.trim());
@@ -250,6 +283,53 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            {twoFactorChallenge ? (
+              <div className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-[#6D5DF6]/10 border border-[#6D5DF6]/30 text-xs text-zinc-200 space-y-1">
+                  <div className="font-semibold text-white">Two-Factor Authentication Required</div>
+                  <div className="text-zinc-300">
+                    Signing in as <strong>{twoFactorChallenge.username}</strong>. Enter the 6-digit code from your authenticator app or an unused backup code.
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="totp-code" className="block text-xs font-medium text-zinc-300">
+                    Authenticator or Backup Code
+                  </label>
+                  <input
+                    id="totp-code"
+                    type="text"
+                    required
+                    autoFocus
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    placeholder="123456"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#1B1C21] border border-white/10 text-sm font-mono-tabular tracking-widest text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#6D5DF6]"
+                  />
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTwoFactorChallenge(null);
+                      setTotpCode('');
+                      setError(null);
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-[#1B1C21] border border-white/10 text-sm text-zinc-300 hover:text-white cursor-pointer"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#6D5DF6] to-[#3B82F6] text-white font-medium text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>Verify & Sign In</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
             {mode === 'register' ? (
               <>
                 <div className="space-y-2">
@@ -423,6 +503,8 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   )}
                   <span>Continue with Google</span>
                 </button>
+              </>
+            )}
               </>
             )}
           </form>

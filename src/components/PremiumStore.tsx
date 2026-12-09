@@ -1,34 +1,38 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
-  CreditCard,
-  Image as ImageIcon,
+  Crown,
   Loader2,
-  Lock,
   Menu,
-  Palette,
+  Plus,
   RefreshCw,
+  Rocket,
   ShieldCheck,
+  Smartphone,
   Sparkles,
-  Upload,
+  Tag,
+  X,
 } from 'lucide-react';
 import {
   api,
   AUTH_BACKDROP_URL,
   AVATAR_DECORATIONS,
-  PRESET_AVATARS,
+  NAME_EFFECTS,
   PROFILE_THEMES,
 } from '../lib/api';
+import { BKASH_PERSONAL_NUMBER, STORE_CATEGORIES } from '../shared/storeCatalog';
 import type {
   AvatarDecorationId,
-  PremiumCatalogItem,
-  PremiumFeatureKey,
+  BkashPaymentOrder,
+  NameEffectId,
   ProfileThemeId,
   PublicUser,
+  StoreCategoryId,
   StoreOverview,
+  StoreProductRecord,
   StoreSku,
 } from '../types';
-import { Avatar, STATUS_LABELS } from './Avatar';
+import { Avatar, NameText, STATUS_LABELS } from './Avatar';
 
 interface PremiumStoreProps {
   currentUser: PublicUser;
@@ -38,75 +42,54 @@ interface PremiumStoreProps {
   onUserUpdated: (user: PublicUser) => void;
   onOpenCustomize: () => void;
   onOpenMobileNav: () => void;
-}
-
-const FEATURE_ICONS: Record<StoreSku, typeof Sparkles> = {
-  premium_bundle: Sparkles,
-  custom_avatar: Upload,
-  profile_banner: ImageIcon,
-  profile_theme: Palette,
-  profile_decoration: Sparkles,
-};
-
-const THEME_KEYS: ProfileThemeId[] = [
-  'violet_aurora',
-  'cobalt_midnight',
-  'amethyst_velvet',
-  'sapphire_slate',
-];
-
-const DECORATION_KEYS: AvatarDecorationId[] = [
-  'nexora_halo',
-  'orbital_ring',
-  'prism_frame',
-  'cobalt_crest',
-];
-
-function formatPrice(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`;
-}
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString([], {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
+  onOpenWallet?: () => void;
 }
 
 export function PremiumStore({
   currentUser,
-  highlightSku = null,
-  pendingSessionId = null,
-  onClearPendingSession,
   onUserUpdated,
   onOpenCustomize,
   onOpenMobileNav,
+  onOpenWallet,
 }: PremiumStoreProps) {
   const [overview, setOverview] = useState<StoreOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busySku, setBusySku] = useState<StoreSku | null>(null);
-  const [manualSessionId, setManualSessionId] = useState('');
-  const [verifyingSession, setVerifyingSession] = useState(false);
+  const [activeCategory, setActiveCategory] = useState<'all' | StoreCategoryId>('all');
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  // Interactive Live Preview state
+  // Interactive preview state
   const [previewTheme, setPreviewTheme] = useState<ProfileThemeId>(
     currentUser.profileTheme && currentUser.profileTheme !== 'default'
       ? currentUser.profileTheme
       : 'violet_aurora'
   );
   const [previewDecoration, setPreviewDecoration] = useState<AvatarDecorationId>(
-    currentUser.avatarDecoration && currentUser.avatarDecoration !== 'none'
-      ? currentUser.avatarDecoration
-      : 'nexora_halo'
+    currentUser.avatarDecoration || 'nexora_halo'
   );
-  const [previewBannerOn, setPreviewBannerOn] = useState(true);
-  const [previewAltAvatar, setPreviewAltAvatar] = useState(false);
-  const [activePreviewSku, setActivePreviewSku] = useState<StoreSku>(
-    highlightSku || 'premium_bundle'
+  const [previewNameEffect, setPreviewNameEffect] = useState<NameEffectId>(
+    currentUser.nameEffect || 'violet_shimmer'
   );
+
+  // bKash Manual Checkout Modal State
+  const [bkashProduct, setBkashProduct] = useState<StoreProductRecord | null>(null);
+  const [senderNumber, setSenderNumber] = useState('');
+  const [trxId, setTrxId] = useState('');
+  const [orderNotes, setOrderNotes] = useState('');
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [submittedOrder, setSubmittedOrder] = useState<BkashPaymentOrder | null>(null);
+
+  // Admin Create/Edit Product Modal
+  const [adminAddOpen, setAdminAddOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newDesc, setNewDesc] = useState('');
+  const [newCat, setNewCat] = useState<StoreCategoryId>('avatar_frames');
+  const [newPrice, setNewPrice] = useState(150);
+  const [newLimited, setNewLimited] = useState(false);
+  const [newStock, setNewStock] = useState(50);
+  const [editingPriceProduct, setEditingPriceProduct] = useState<StoreProductRecord | null>(null);
+  const [editedPrice, setEditedPrice] = useState(0);
 
   const loadCatalog = useCallback(async () => {
     setLoading(true);
@@ -115,7 +98,7 @@ export function PremiumStore({
       const data = await api.getStoreCatalog();
       setOverview(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load Premium Store.');
+      setError(err instanceof Error ? err.message : 'Unable to load NEXORA Store.');
     } finally {
       setLoading(false);
     }
@@ -125,112 +108,123 @@ export function PremiumStore({
     void loadCatalog();
   }, [loadCatalog]);
 
-  useEffect(() => {
-    if (highlightSku) {
-      handlePreviewFeature(highlightSku);
-    }
-  }, [highlightSku]);
-
-  // Verify returned Stripe checkout session if present
-  useEffect(() => {
-    if (!pendingSessionId) return;
-    let cancelled = false;
-    setVerifyingSession(true);
-    setError(null);
-    api
-      .verifyCheckoutSession(pendingSessionId)
-      .then((res) => {
-        if (cancelled) return;
-        onUserUpdated(res.user);
-        setNotice(
-          `Payment verified. Unlocked ${res.purchase.grants.length} Premium feature(s).`
-        );
-        onClearPendingSession?.();
-        void loadCatalog();
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Payment verification failed.');
-      })
-      .finally(() => {
-        if (!cancelled) setVerifyingSession(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [pendingSessionId, onUserUpdated, onClearPendingSession, loadCatalog]);
-
-  function handlePreviewFeature(sku: StoreSku) {
-    setActivePreviewSku(sku);
-    if (sku === 'premium_bundle') {
-      setPreviewBannerOn(true);
-      setPreviewTheme('violet_aurora');
-      setPreviewDecoration('nexora_halo');
-      setPreviewAltAvatar(false);
-    } else if (sku === 'custom_avatar') {
-      setPreviewAltAvatar(true);
-    } else if (sku === 'profile_banner') {
-      setPreviewBannerOn(true);
-    } else if (sku === 'profile_theme') {
-      setPreviewTheme('cobalt_midnight');
-    } else if (sku === 'profile_decoration') {
-      setPreviewDecoration('orbital_ring');
-    }
+  function previewProduct(prod: StoreProductRecord) {
+    if (prod.grantTheme) setPreviewTheme(prod.grantTheme);
+    if (prod.grantDecoration) setPreviewDecoration(prod.grantDecoration);
+    if (prod.grantNameEffect) setPreviewNameEffect(prod.grantNameEffect);
   }
 
-  function hasAllGrants(grants: PremiumFeatureKey[]): boolean {
-    if (currentUser.isVerifiedOwner) return true;
-    const set = new Set(overview?.entitlements || currentUser.entitlements);
-    return grants.every((g) => set.has(g));
-  }
-
-  async function handleCheckout(item: PremiumCatalogItem) {
-    if (currentUser.isVerifiedOwner || hasAllGrants(item.grants)) {
-      onOpenCustomize();
-      return;
-    }
+  async function handleClaimFree(prod: StoreProductRecord) {
+    setBusyId(prod.id);
     setError(null);
     setNotice(null);
-    setBusySku(item.sku);
     try {
-      const res = await api.createCheckoutSession(item.sku);
-      window.location.assign(res.checkoutUrl);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start checkout.');
-      setBusySku(null);
-    }
-  }
-
-  async function handleManualVerify() {
-    const trimmed = manualSessionId.trim();
-    if (!trimmed) return;
-    setError(null);
-    setNotice(null);
-    setVerifyingSession(true);
-    try {
-      const res = await api.verifyCheckoutSession(trimmed);
+      const res = await api.claimFreeStoreItem(prod.id);
       onUserUpdated(res.user);
-      setNotice('Stripe session verified and features unlocked.');
-      setManualSessionId('');
+      setNotice(`Unlocked "${prod.title}" for free!`);
       await loadCatalog();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to verify payment session.');
+      setError(err instanceof Error ? err.message : 'Unable to claim item.');
     } finally {
-      setVerifyingSession(false);
+      setBusyId(null);
     }
   }
 
-  const activeTheme = PROFILE_THEMES[previewTheme] || PROFILE_THEMES.violet_aurora;
-  const previewAvatarSrc = previewAltAvatar
-    ? PRESET_AVATARS[2].url
-    : currentUser.avatarUrl;
-  const previewBannerSrc = previewBannerOn
-    ? currentUser.bannerUrl || AUTH_BACKDROP_URL
-    : null;
+  async function handleEquip(prod: StoreProductRecord) {
+    setBusyId(prod.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.equipStoreItem(prod.id);
+      onUserUpdated(res.user);
+      setNotice(`Equipped "${prod.title}" on your profile.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to equip item.');
+    } finally {
+      setBusyId(null);
+    }
+  }
 
-  const bundleItem = overview?.catalog.find((c) => c.isBundle) || null;
-  const featureItems = overview?.catalog.filter((c) => !c.isBundle) || [];
+  function openBkashCheckout(prod: StoreProductRecord) {
+    setBkashProduct(prod);
+    setSenderNumber('');
+    setTrxId('');
+    setOrderNotes('');
+    setSubmittedOrder(null);
+    setError(null);
+  }
+
+  async function handleBkashSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!bkashProduct) return;
+    setSubmittingOrder(true);
+    setError(null);
+    try {
+      const itemType: BkashPaymentOrder['itemType'] =
+        bkashProduct.category === 'nitro_plans'
+          ? 'nitro'
+          : bkashProduct.category === 'boost_packs'
+          ? 'server_boost'
+          : 'store_product';
+      const res = await api.submitBkashOrder({
+        itemType,
+        itemId: bkashProduct.id,
+        senderNumber: senderNumber.trim(),
+        trxId: trxId.trim(),
+        notes: orderNotes.trim() || undefined,
+      });
+      setSubmittedOrder(res.order);
+      setNotice(`bKash Order ${res.order.orderRef} submitted (PENDING admin verification).`);
+      await loadCatalog();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to submit bKash payment.');
+    } finally {
+      setSubmittingOrder(false);
+    }
+  }
+
+  async function handleCreateAdminProduct(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await api.createStoreProduct({
+        title: newTitle.trim(),
+        description: newDesc.trim(),
+        category: newCat,
+        priceBdt: Number(newPrice),
+        isLimited: newLimited,
+        stock: newLimited ? Number(newStock) : null,
+      });
+      setAdminAddOpen(false);
+      setNewTitle('');
+      setNewDesc('');
+      setNotice('New store item added.');
+      await loadCatalog();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create product.');
+    }
+  }
+
+  async function handleUpdateProductPrice(e: FormEvent) {
+    e.preventDefault();
+    if (!editingPriceProduct) return;
+    try {
+      await api.updateStoreProduct(editingPriceProduct.id, { priceBdt: Number(editedPrice) });
+      setEditingPriceProduct(null);
+      setNotice('Store price updated.');
+      await loadCatalog();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update price.');
+    }
+  }
+
+  const ownedSet = new Set(currentUser.ownedStoreItemIds || []);
+  const products = (overview?.products || []).filter((p) => p.active);
+  const filteredProducts =
+    activeCategory === 'all' ? products : products.filter((p) => p.category === activeCategory);
+  const activeTheme = PROFILE_THEMES[previewTheme] || PROFILE_THEMES.violet_aurora;
+  const isOwner = currentUser.isVerifiedOwner;
+  const bkashNumber = overview?.bkashNumber || BKASH_PERSONAL_NUMBER;
 
   return (
     <div className="flex-1 flex flex-col min-w-0 bg-[#1B1C21] overflow-hidden">
@@ -241,17 +235,36 @@ export function PremiumStore({
             type="button"
             onClick={onOpenMobileNav}
             aria-label="Open navigation"
-            className="lg:hidden p-2 -ml-1 rounded-lg text-zinc-300 hover:bg-white/5 cursor-pointer"
+            className="lg:hidden min-w-[44px] min-h-[44px] -ml-1 flex items-center justify-center rounded-lg text-zinc-300 hover:bg-white/5 cursor-pointer"
           >
             <Menu className="w-5 h-5" />
           </button>
-          <Sparkles className="w-4 h-4 text-[#8E82FF] shrink-0" />
+          <Sparkles className="w-4 h-4 text-[#22D3EE] shrink-0" />
           <h1 className="font-display font-bold text-sm text-white truncate">
-            NEXORA Premium Store
+            NEXORA Store & Nitro
           </h1>
         </div>
 
         <div className="flex items-center gap-2">
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => setAdminAddOpen(true)}
+              className="px-3 py-1.5 rounded-xl bg-[#262830] hover:bg-[#31343E] text-xs font-medium text-white flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#22D3EE]" />
+              <span className="hidden sm:inline">Add Item</span>
+            </button>
+          )}
+          {onOpenWallet && (
+            <button
+              type="button"
+              onClick={onOpenWallet}
+              className="px-3 py-1.5 rounded-xl bg-[#212329] border border-white/10 hover:border-white/25 text-xs font-medium text-zinc-200 cursor-pointer"
+            >
+              Wallet & Orders
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void loadCatalog()}
@@ -265,51 +278,53 @@ export function PremiumStore({
             onClick={onOpenCustomize}
             className="px-3.5 py-1.5 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-xs font-medium cursor-pointer"
           >
-            Customize Profile
+            Customize
           </button>
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
-        <div className="max-w-6xl mx-auto space-y-6">
-          {/* Status / Verification Banners */}
-          {currentUser.isVerifiedOwner && (
-            <div className="p-4 rounded-2xl bg-gradient-to-r from-[#6D5DF6]/15 via-[#4F46E5]/10 to-[#3B82F6]/15 border border-[#6D5DF6]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
+        <div className="max-w-7xl mx-auto space-y-5">
+          {/* Owner Free Perks or bKash Guide Banner */}
+          {isOwner ? (
+            <div className="p-4 rounded-2xl bg-gradient-to-r from-[#6D5DF6]/15 via-[#3B82F6]/10 to-[#06B6D4]/15 border border-[#6D5DF6]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3">
-                <ShieldCheck className="w-5 h-5 text-[#8E82FF] shrink-0 mt-0.5" />
-                <div className="space-y-0.5">
+                <ShieldCheck className="w-5 h-5 text-[#22D3EE] shrink-0 mt-0.5" />
+                <div>
                   <div className="font-display font-bold text-sm text-white">
-                    Verified Platform Owner · All Premium Features Included Free
+                    Verified Platform Owner · All Store Items, Nitro & Boosts Free
                   </div>
                   <p className="text-xs text-zinc-300">
-                    Your account is verified server-side as the NEXORA Platform Owner. Custom
-                    profile pictures, banners, themes, and avatar decorations are unlocked at $0.00.
+                    Click Equip on any decoration, theme, or effect below, or adjust catalog pricing anytime.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={onOpenCustomize}
-                className="px-4 py-2 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-xs font-medium shrink-0 cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#6D5DF6] text-white text-xs font-semibold shrink-0 cursor-pointer"
               >
                 Open Customizer
               </button>
             </div>
-          )}
-
-          {overview && !overview.stripeConfigured && !currentUser.isVerifiedOwner && (
-            <div className="p-4 rounded-2xl bg-[#16171B] border border-amber-500/30 flex items-start gap-3">
-              <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              <div className="space-y-1 text-xs">
-                <div className="font-semibold text-amber-200">
-                  Payment verification requires Stripe configuration
+          ) : (
+            <div className="p-4 rounded-2xl bg-[#16171B] border border-pink-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <Smartphone className="w-5 h-5 text-pink-400 shrink-0 mt-0.5" />
+                <div className="text-xs space-y-0.5">
+                  <div className="font-display font-bold text-sm text-white">
+                    Bangladesh bKash Personal Checkout · {bkashNumber}
+                  </div>
+                  <p className="text-zinc-400">
+                    Send Money in BDT (৳) to bKash Personal <strong className="text-white font-mono-tabular">{bkashNumber}</strong> and submit your Sender Number & TrxID. Admin approval unlocks your order. Never share PIN or OTP.
+                  </p>
                 </div>
-                <p className="text-zinc-400">
-                  NEXORA CHAT verifies every Premium purchase through Stripe Checkout before
-                  granting features. Set <code className="text-zinc-200">STRIPE_SECRET_KEY</code> in
-                  server environment secrets to enable live checkout.
-                </p>
               </div>
+              {currentUser.nitroTier !== 'none' && (
+                <div className="text-xs font-semibold text-[#22D3EE] shrink-0">
+                  Nitro {currentUser.nitroTier.toUpperCase()} Active
+                </div>
+              )}
             </div>
           )}
 
@@ -326,262 +341,177 @@ export function PremiumStore({
             </div>
           )}
 
+          {/* 13 Store Categories Horizontal Filter */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => setActiveCategory('all')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap cursor-pointer ${
+                activeCategory === 'all'
+                  ? 'bg-[#6D5DF6] text-white'
+                  : 'bg-[#16171B] text-zinc-400 hover:text-white border border-white/[0.06]'
+              }`}
+            >
+              All ({products.length})
+            </button>
+            {STORE_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setActiveCategory(cat.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  activeCategory === cat.id
+                    ? 'bg-[#6D5DF6] text-white'
+                    : 'bg-[#16171B] text-zinc-400 hover:text-white border border-white/[0.06]'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
           {loading && !overview ? (
-            <div className="py-20 flex items-center justify-center gap-2.5 text-sm text-zinc-400">
+            <div className="py-20 flex items-center justify-center gap-2 text-sm text-zinc-400">
               <Loader2 className="w-4 h-4 animate-spin text-[#6D5DF6]" />
-              <span>Loading Premium catalog...</span>
+              <span>Loading store items...</span>
             </div>
-          ) : overview ? (
-            <div className="grid lg:grid-cols-[1fr_340px] gap-6 items-start">
-              {/* Left Column: Bundle + Individual Features */}
-              <div className="space-y-5">
-                {bundleItem && (() => {
-                  const owned = hasAllGrants(bundleItem.grants);
+          ) : (
+            <div className="grid lg:grid-cols-[1fr_320px] gap-6 items-start">
+              {/* Product Grid */}
+              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                {filteredProducts.map((prod) => {
+                  const isOwned = isOwner || ownedSet.has(prod.id);
+                  const isEquippable = Boolean(
+                    prod.grantDecoration ||
+                      prod.grantTheme ||
+                      prod.grantNameEffect ||
+                      prod.category === 'custom_badges'
+                  );
+                  const outOfStock = prod.isLimited && prod.stock !== null && prod.stock <= 0;
                   return (
                     <div
-                      className={`p-5 rounded-2xl border bg-gradient-to-br from-[#211E38] via-[#181920] to-[#16171B] transition-colors ${
-                        activePreviewSku === bundleItem.sku
-                          ? 'border-[#8E82FF]'
-                          : 'border-[#6D5DF6]/40'
-                      }`}
+                      key={prod.id}
+                      className="rounded-2xl bg-[#16171B] border border-white/[0.08] p-4 flex flex-col justify-between gap-4 hover:border-[#6D5DF6]/50 transition-colors"
                     >
-                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                        <div className="space-y-1.5">
-                          <div className="text-xs font-medium text-[#A59BFF]">
-                            Complete Customization Bundle · Save 30%
+                      <div className="space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="text-[11px] font-medium text-[#22D3EE]">
+                            {STORE_CATEGORIES.find((c) => c.id === prod.category)?.label || prod.category}
+                            {prod.animated ? ' · Animated' : ''}
+                            {prod.isLimited && prod.stock !== null ? ` · ${prod.stock} left` : ''}
                           </div>
-                          <h2 className="font-display text-xl font-bold text-white">
-                            {bundleItem.title}
-                          </h2>
-                          <p className="text-xs text-zinc-300 leading-relaxed max-w-xl">
-                            {bundleItem.description}
+                          <div className="text-right shrink-0">
+                            <div className="font-mono-tabular font-bold text-base text-white">
+                              {isOwner || prod.isFree || prod.priceBdt === 0
+                                ? 'FREE'
+                                : `৳${prod.priceBdt}`}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div>
+                          <h3 className="font-display font-bold text-sm text-white flex items-center gap-1.5">
+                            {prod.category === 'nitro_plans' && <Crown className="w-3.5 h-3.5 text-[#22D3EE]" />}
+                            {prod.category === 'boost_packs' && <Rocket className="w-3.5 h-3.5 text-[#6D5DF6]" />}
+                            <span>{prod.title}</span>
+                          </h3>
+                          <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                            {prod.description}
                           </p>
                         </div>
-
-                        <div className="sm:text-right shrink-0">
-                          <div className="font-mono-tabular text-2xl font-bold text-white">
-                            {currentUser.isVerifiedOwner
-                              ? '$0.00'
-                              : formatPrice(bundleItem.priceCents)}
-                          </div>
-                          <div className="text-[11px] text-zinc-400">
-                            {currentUser.isVerifiedOwner ? 'Free for Owner' : 'One-time unlock'}
-                          </div>
-                        </div>
                       </div>
 
-                      <div className="mt-4 pt-4 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
-                        <div className="text-xs text-zinc-400">
-                          Includes: Custom Avatar · Profile Banner · 4 Themes · 4 Avatar Rings
-                        </div>
-                        <div className="flex items-center gap-2">
+                      <div className="pt-3 border-t border-white/[0.06] flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => handlePreviewFeature(bundleItem.sku)}
-                            className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-medium text-zinc-200 cursor-pointer"
-                          >
-                            Preview Bundle
-                          </button>
-                          {owned ? (
-                            <button
-                              type="button"
-                              onClick={onOpenCustomize}
-                              className="px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-xs font-medium text-emerald-300 flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>
-                                {currentUser.isVerifiedOwner ? 'Unlocked (Owner)' : 'Owned · Customize'}
-                              </span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={!overview.stripeConfigured || busySku !== null}
-                              onClick={() => handleCheckout(bundleItem)}
-                              className="px-4 py-2 rounded-xl bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
-                            >
-                              {busySku === bundleItem.sku ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <CreditCard className="w-3.5 h-3.5" />
-                              )}
-                              <span>Unlock Pro Pass</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Individual Feature Cards */}
-                <div className="grid sm:grid-cols-2 gap-4">
-                  {featureItems.map((item) => {
-                    const Icon = FEATURE_ICONS[item.sku];
-                    const owned = hasAllGrants(item.grants);
-                    const isPreviewing = activePreviewSku === item.sku;
-                    return (
-                      <div
-                        key={item.sku}
-                        className={`p-4 rounded-2xl border bg-[#16171B] flex flex-col justify-between gap-4 transition-colors ${
-                          isPreviewing ? 'border-[#6D5DF6]' : 'border-white/[0.08]'
-                        }`}
-                      >
-                        <div className="space-y-2.5">
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="w-9 h-9 rounded-xl bg-[#6D5DF6]/15 border border-[#6D5DF6]/30 flex items-center justify-center text-[#8E82FF]">
-                              <Icon className="w-4 h-4" />
-                            </div>
-                            <div className="text-right">
-                              <div className="font-mono-tabular text-base font-bold text-white">
-                                {currentUser.isVerifiedOwner ? '$0.00' : formatPrice(item.priceCents)}
-                              </div>
-                              <div className="text-[10px] text-zinc-500">
-                                {currentUser.isVerifiedOwner ? 'Owner Free' : 'Permanent'}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div>
-                            <h3 className="font-display font-bold text-sm text-white">
-                              {item.title}
-                            </h3>
-                            <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                              {item.description}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.06]">
-                          <button
-                            type="button"
-                            onClick={() => handlePreviewFeature(item.sku)}
-                            className="px-3 py-1.5 rounded-lg bg-[#212329] hover:bg-[#2A2D35] text-xs text-zinc-200 cursor-pointer"
+                            onClick={() => previewProduct(prod)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#212329] hover:bg-[#2A2D35] text-xs text-zinc-200 cursor-pointer"
                           >
                             Preview
                           </button>
-
-                          {owned ? (
+                          {isOwner && (
                             <button
                               type="button"
-                              onClick={onOpenCustomize}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-xs font-medium text-emerald-300 flex items-center gap-1.5 cursor-pointer"
+                              onClick={() => {
+                                setEditingPriceProduct(prod);
+                                setEditedPrice(prod.priceBdt);
+                              }}
+                              title="Edit Price"
+                              className="p-1.5 rounded-lg bg-[#212329] hover:bg-[#2A2D35] text-zinc-300 cursor-pointer"
                             >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>{currentUser.isVerifiedOwner ? 'Free' : 'Owned'}</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={!overview.stripeConfigured || busySku !== null}
-                              onClick={() => handleCheckout(item)}
-                              className="px-3.5 py-1.5 rounded-lg bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
-                            >
-                              {busySku === item.sku ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <CreditCard className="w-3.5 h-3.5" />
-                              )}
-                              <span>Purchase</span>
+                              <Tag className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
 
-                {/* Purchase History & Session Verification */}
-                {!currentUser.isVerifiedOwner && (
-                  <div className="p-4 rounded-2xl bg-[#16171B] border border-white/[0.08] space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <h3 className="font-display font-bold text-sm text-white">
-                          Payment Verification & Receipts
-                        </h3>
-                        <p className="text-xs text-zinc-400">
-                          Features unlock only after Stripe Checkout payment verification.
-                        </p>
-                      </div>
-                      <span className="text-xs font-mono-tabular text-zinc-400">
-                        {overview.purchases.length} verified purchase(s)
-                      </span>
-                    </div>
-
-                    {overview.stripeConfigured && (
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="text"
-                          value={manualSessionId}
-                          onChange={(e) => setManualSessionId(e.target.value)}
-                          placeholder="Verify Stripe session ID (cs_...)"
-                          className="flex-1 px-3.5 py-2 rounded-xl bg-[#111214] border border-white/10 text-xs font-mono-tabular text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#6D5DF6]"
-                        />
-                        <button
-                          type="button"
-                          disabled={verifyingSession || !manualSessionId.trim()}
-                          onClick={handleManualVerify}
-                          className="px-4 py-2 rounded-xl bg-[#212329] hover:bg-[#2A2D35] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                        >
-                          {verifyingSession && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                          <span>Verify Payment</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {overview.purchases.length > 0 && (
-                      <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
-                        {overview.purchases.map((p) => (
-                          <div
-                            key={p.id}
-                            className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                        {isOwned && isEquippable ? (
+                          <button
+                            type="button"
+                            disabled={busyId === prod.id}
+                            onClick={() => void handleEquip(prod)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-xs font-semibold text-emerald-300 cursor-pointer"
                           >
-                            <div className="min-w-0">
-                              <div className="font-medium text-white truncate">
-                                {overview.catalog.find((c) => c.sku === p.sku)?.title || p.sku}
-                              </div>
-                              <div className="text-[11px] font-mono-tabular text-zinc-500 truncate">
-                                {p.paymentSessionId} · {formatDate(p.createdAt)}
-                              </div>
-                            </div>
-                            <div className="text-right shrink-0">
-                              <div className="font-mono-tabular font-semibold text-emerald-300">
-                                {formatPrice(p.amountCents)}
-                              </div>
-                              <div className="text-[10px] text-zinc-500">Verified</div>
-                            </div>
-                          </div>
-                        ))}
+                            Equip
+                          </button>
+                        ) : isOwned && !prod.boostPackAmount && !prod.nitroPlan ? (
+                          <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Owned
+                          </span>
+                        ) : (prod.isFree || prod.priceBdt === 0) && !isOwner ? (
+                          <button
+                            type="button"
+                            disabled={busyId === prod.id || outOfStock}
+                            onClick={() => void handleClaimFree(prod)}
+                            className="px-3.5 py-1.5 rounded-lg bg-[#22D3EE] text-[#111214] text-xs font-bold cursor-pointer disabled:opacity-45"
+                          >
+                            {busyId === prod.id ? 'Claiming...' : 'Claim Free'}
+                          </button>
+                        ) : isOwner ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleEquip(prod)}
+                            className="px-3 py-1.5 rounded-lg bg-[#6D5DF6]/20 border border-[#6D5DF6]/40 text-xs font-semibold text-[#C4B5FD] cursor-pointer"
+                          >
+                            Owner Unlocked
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={outOfStock}
+                            onClick={() => openBkashCheckout(prod)}
+                            className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#6D5DF6] to-[#3B82F6] hover:opacity-95 text-white text-xs font-semibold cursor-pointer disabled:opacity-40"
+                          >
+                            {outOfStock ? 'Sold Out' : `Buy · ৳${prod.priceBdt}`}
+                          </button>
+                        )}
                       </div>
-                    )}
-                  </div>
-                )}
+                    </div>
+                  );
+                })}
               </div>
 
-              {/* Right Column: Interactive Live Profile Card Preview */}
-              <aside className="rounded-2xl bg-[#16171B] border border-white/[0.08] p-4 space-y-4 lg:sticky lg:top-6">
+              {/* Live Card Preview Sidebar */}
+              <aside className="rounded-2xl bg-[#16171B] border border-white/[0.08] p-4 space-y-4 lg:sticky lg:top-4">
                 <div className="flex items-center justify-between">
-                  <span className="font-display font-bold text-sm text-white">
-                    Live Feature Preview
+                  <span className="font-display font-bold text-sm text-white">Live Preview</span>
+                  <span className="text-[11px] font-mono-tabular text-zinc-400">
+                    {currentUser.nexoraId}
                   </span>
-                  <span className="text-[11px] text-zinc-400">Interactive</span>
                 </div>
 
-                {/* Simulated Profile Card */}
                 <div className={`rounded-2xl border overflow-hidden shadow-xl ${activeTheme.cardClass}`}>
                   <div className={`h-24 bg-gradient-to-r ${activeTheme.bannerFallback} relative`}>
-                    {previewBannerSrc && (
-                      <img
-                        src={previewBannerSrc}
-                        alt="Sample profile banner"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    )}
+                    <img
+                      src={currentUser.bannerUrl || AUTH_BACKDROP_URL}
+                      alt="Preview banner"
+                      className="w-full h-full object-cover opacity-80"
+                    />
                   </div>
-                  <div className="px-4 pb-4 -mt-8 space-y-2.5 relative z-10">
+                  <div className="px-4 pb-4 -mt-8 space-y-2 relative z-10">
                     <Avatar
-                      src={previewAvatarSrc}
+                      src={currentUser.avatarUrl}
                       username={currentUser.username}
                       size="xl"
                       status={currentUser.effectiveStatus}
@@ -590,95 +520,294 @@ export function PremiumStore({
                       className="ring-4 ring-[#141519] rounded-full"
                     />
                     <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-display font-bold text-base text-white truncate">
-                          {currentUser.username}
-                        </span>
-                        {currentUser.isVerifiedOwner && (
-                          <ShieldCheck className="w-4 h-4 text-[#8E82FF] shrink-0" />
-                        )}
-                      </div>
+                      <NameText
+                        username={currentUser.username}
+                        effect={previewNameEffect}
+                        className="font-display font-bold text-base"
+                      />
                       <div className={`text-xs ${activeTheme.accentClass}`}>
                         {STATUS_LABELS[currentUser.effectiveStatus]} · {activeTheme.label}
                       </div>
                     </div>
-                    <p className="text-xs text-zinc-300 leading-relaxed pt-2 border-t border-white/[0.08]">
-                      {currentUser.bio || 'Previewing NEXORA Premium profile styling.'}
+                    <p className="text-xs text-zinc-300 pt-2 border-t border-white/[0.08]">
+                      {currentUser.bio || 'Previewing NEXORA Store customization.'}
                     </p>
                   </div>
                 </div>
 
-                {/* Quick Preview Controls */}
-                <div className="space-y-3 pt-1">
-                  <div className="space-y-1.5">
-                    <span className="block text-[11px] font-medium text-zinc-400">
-                      Theme Swatch
-                    </span>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {THEME_KEYS.map((key) => {
-                        const t = PROFILE_THEMES[key];
-                        return (
-                          <button
-                            key={key}
-                            type="button"
-                            onClick={() => setPreviewTheme(key)}
-                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] text-left truncate cursor-pointer ${
-                              previewTheme === key
-                                ? 'border-[#6D5DF6] bg-[#6D5DF6]/15 text-white'
-                                : 'border-white/10 bg-[#111214] text-zinc-400 hover:text-white'
-                            }`}
-                          >
-                            {t.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <span className="block text-[11px] font-medium text-zinc-400">
-                      Avatar Decoration
-                    </span>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {DECORATION_KEYS.map((key) => (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => setPreviewDecoration(key)}
-                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] text-left truncate cursor-pointer ${
-                            previewDecoration === key
-                              ? 'border-[#3B82F6] bg-[#3B82F6]/15 text-white'
-                              : 'border-white/10 bg-[#111214] text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          {AVATAR_DECORATIONS[key].label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setPreviewBannerOn((v) => !v)}
-                      className="text-xs text-zinc-300 hover:text-white underline cursor-pointer"
-                    >
-                      {previewBannerOn ? 'Hide Sample Banner' : 'Show Sample Banner'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewAltAvatar((v) => !v)}
-                      className="text-xs text-[#8E82FF] hover:text-white underline cursor-pointer"
-                    >
-                      {previewAltAvatar ? 'Use Current Avatar' : 'Preview Custom Avatar'}
-                    </button>
-                  </div>
+                <div className="space-y-2 text-xs">
+                  <label className="block text-[11px] text-zinc-400">Try Frame</label>
+                  <select
+                    value={previewDecoration}
+                    onChange={(e) => setPreviewDecoration(e.target.value as AvatarDecorationId)}
+                    className="w-full px-3 py-2 rounded-xl bg-[#111214] border border-white/10 text-xs text-white"
+                  >
+                    {Object.entries(AVATAR_DECORATIONS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="block text-[11px] text-zinc-400 pt-1">Try Name Effect</label>
+                  <select
+                    value={previewNameEffect}
+                    onChange={(e) => setPreviewNameEffect(e.target.value as NameEffectId)}
+                    className="w-full px-3 py-2 rounded-xl bg-[#111214] border border-white/10 text-xs text-white"
+                  >
+                    {Object.entries(NAME_EFFECTS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </aside>
             </div>
-          ) : null}
+          )}
         </div>
       </div>
+
+      {/* Bangladesh bKash Manual Checkout Modal (STRICTLY NO PIN OR OTP) */}
+      {bkashProduct && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#18191D] border border-pink-500/35 p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Smartphone className="w-5 h-5 text-pink-400" />
+                <h3 className="font-display font-bold text-white text-base">
+                  bKash Send Money Checkout
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBkashProduct(null)}
+                className="text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {submittedOrder ? (
+              <div className="space-y-4">
+                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1.5 text-xs">
+                  <div className="font-bold text-amber-200">
+                    Order Submitted · Status: {submittedOrder.status}
+                  </div>
+                  <p className="text-zinc-300">
+                    Order Reference:{' '}
+                    <strong className="font-mono-tabular text-white">{submittedOrder.orderRef}</strong>
+                  </p>
+                  <p className="text-zinc-300">
+                    Your payment of <strong className="font-mono-tabular">৳{submittedOrder.amountBdt}</strong>{' '}
+                    (TrxID: <strong className="font-mono-tabular">{submittedOrder.trxId}</strong>) is awaiting verification by the NEXORA Admin/Owner. Once approved, your item activates automatically.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBkashProduct(null)}
+                  className="w-full py-2.5 rounded-xl bg-[#6D5DF6] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleBkashSubmit} className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-[#111214] border border-white/[0.08] space-y-2 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-zinc-400">Item</span>
+                    <span className="font-semibold text-white">{bkashProduct.title}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-zinc-400">Exact Amount</span>
+                    <span className="font-mono-tabular font-bold text-pink-300 text-sm">
+                      ৳{bkashProduct.priceBdt} BDT
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-zinc-400">bKash Personal Receiver</span>
+                    <span className="font-mono-tabular font-bold text-white">{bkashNumber}</span>
+                  </div>
+                </div>
+
+                <ol className="text-xs text-zinc-300 space-y-1 list-decimal pl-4">
+                  <li>Open bKash App → tap <strong>Send Money</strong>.</li>
+                  <li>
+                    Send exactly <strong className="text-white">৳{bkashProduct.priceBdt}</strong> to{' '}
+                    <strong className="font-mono-tabular text-white">{bkashNumber}</strong>.
+                  </li>
+                  <li>Enter your bKash Sender Number & Transaction ID (TrxID) below.</li>
+                </ol>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-zinc-300">
+                    Sender bKash Number (11 digits)
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={senderNumber}
+                    onChange={(e) => setSenderNumber(e.target.value)}
+                    placeholder="01XXXXXXXXX"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-sm font-mono-tabular text-white focus:outline-none focus:border-pink-400"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-zinc-300">
+                    bKash Transaction ID (TrxID)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={trxId}
+                    onChange={(e) => setTrxId(e.target.value.toUpperCase())}
+                    placeholder="BK9A8C7D2E"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-sm font-mono-tabular uppercase text-white focus:outline-none focus:border-pink-400"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-zinc-300">
+                    Optional Note
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={orderNotes}
+                    onChange={(e) => setOrderNotes(e.target.value)}
+                    placeholder="Reference note for admin"
+                    className="w-full px-3.5 py-2 rounded-xl bg-[#111214] border border-white/10 text-xs text-white"
+                  />
+                </div>
+
+                <p className="text-[11px] text-zinc-500">
+                  Security notice: NEXORA will never ask for your bKash PIN or OTP.
+                </p>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setBkashProduct(null)}
+                    className="px-4 py-2 rounded-xl text-xs text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingOrder}
+                    className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-pink-600 to-[#6D5DF6] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {submittingOrder && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Submit TrxID for Verification</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Admin Add Store Item Modal */}
+      {adminAddOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCreateAdminProduct}
+            className="w-full max-w-md rounded-2xl bg-[#18191D] border border-white/10 p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="font-display font-bold text-white">Create Store Product</h4>
+              <button type="button" onClick={() => setAdminAddOpen(false)} className="text-zinc-400 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              required
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              placeholder="Product Title"
+              className="w-full px-3 py-2 rounded-xl bg-[#111214] border border-white/10 text-xs text-white"
+            />
+            <textarea
+              rows={2}
+              required
+              value={newDesc}
+              onChange={(e) => setNewDesc(e.target.value)}
+              placeholder="Description"
+              className="w-full px-3 py-2 rounded-xl bg-[#111214] border border-white/10 text-xs text-white"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={newCat}
+                onChange={(e) => setNewCat(e.target.value as StoreCategoryId)}
+                className="px-3 py-2 rounded-xl bg-[#111214] border border-white/10 text-xs text-white"
+              >
+                {STORE_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>{c.label}</option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min={0}
+                value={newPrice}
+                onChange={(e) => setNewPrice(Number(e.target.value))}
+                placeholder="Price (BDT)"
+                className="px-3 py-2 rounded-xl bg-[#111214] border border-white/10 text-xs text-white"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-zinc-300">
+              <input
+                type="checkbox"
+                checked={newLimited}
+                onChange={(e) => setNewLimited(e.target.checked)}
+                className="accent-[#6D5DF6]"
+              />
+              Limited Stock
+              {newLimited && (
+                <input
+                  type="number"
+                  min={1}
+                  value={newStock}
+                  onChange={(e) => setNewStock(Number(e.target.value))}
+                  className="w-20 px-2 py-1 rounded bg-[#111214] border border-white/10 text-white"
+                />
+              )}
+            </label>
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-[#6D5DF6] text-white text-xs font-semibold cursor-pointer">
+              Add Store Item
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Admin Edit Price Modal */}
+      {editingPriceProduct && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleUpdateProductPrice}
+            className="w-full max-w-xs rounded-2xl bg-[#18191D] border border-white/10 p-5 space-y-3"
+          >
+            <div className="font-display font-bold text-sm text-white">
+              Edit Price — {editingPriceProduct.title}
+            </div>
+            <input
+              type="number"
+              min={0}
+              value={editedPrice}
+              onChange={(e) => setEditedPrice(Number(e.target.value))}
+              className="w-full px-3 py-2 rounded-xl bg-[#111214] border border-white/10 text-sm font-mono-tabular text-white"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEditingPriceProduct(null)} className="px-3 py-1.5 text-xs text-zinc-400 cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-[#6D5DF6] text-white text-xs font-semibold cursor-pointer">
+                Save ৳
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

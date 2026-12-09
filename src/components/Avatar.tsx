@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { AvatarDecorationId, PresenceStatus } from '../types';
+import { NAME_EFFECTS } from '../lib/api';
+import type { AvatarDecorationId, NameEffectId, PresenceStatus } from '../types';
 
 interface AvatarProps {
   src?: string | null;
@@ -139,6 +140,65 @@ function AvatarDecorationOverlay({
     );
   }
 
+  if (decoration === 'cyan_pulse_frame') {
+    return (
+      <svg
+        viewBox="0 0 100 100"
+        aria-hidden="true"
+        className="pointer-events-none absolute -inset-[12%] w-[124%] h-[124%] z-10 nexora-spin-slow"
+      >
+        <defs>
+          <linearGradient id="cyanPulseGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#22D3EE" />
+            <stop offset="50%" stopColor="#3B82F6" />
+            <stop offset="100%" stopColor="#6D5DF6" />
+          </linearGradient>
+        </defs>
+        <circle
+          cx="50"
+          cy="50"
+          r="46"
+          fill="none"
+          stroke="url(#cyanPulseGrad)"
+          strokeWidth={strokeWidth * 1.45}
+          strokeDasharray="90 22 40 22"
+          strokeLinecap="round"
+        />
+        <circle cx="86" cy="50" r="4" fill="#22D3EE" />
+      </svg>
+    );
+  }
+
+  if (decoration === 'aurora_crown_frame') {
+    return (
+      <svg
+        viewBox="0 0 100 100"
+        aria-hidden="true"
+        className="pointer-events-none absolute -inset-[12%] w-[124%] h-[124%] z-10 nexora-spin-slow"
+      >
+        <defs>
+          <linearGradient id="auroraCrownGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#C084FC" />
+            <stop offset="50%" stopColor="#22D3EE" />
+            <stop offset="100%" stopColor="#6D5DF6" />
+          </linearGradient>
+        </defs>
+        <circle
+          cx="50"
+          cy="50"
+          r="45"
+          fill="none"
+          stroke="url(#auroraCrownGrad)"
+          strokeWidth={strokeWidth * 1.4}
+          strokeDasharray="150 28"
+          strokeLinecap="round"
+        />
+        <polygon points="50,1 55,11 45,11" fill="#22D3EE" />
+        <polygon points="50,99 55,89 45,89" fill="#C084FC" />
+      </svg>
+    );
+  }
+
   // cobalt_crest
   return (
     <svg
@@ -189,7 +249,7 @@ export function Avatar({
     <div className={`relative inline-flex shrink-0 select-none ${className}`}>
       <AvatarDecorationOverlay decoration={decoration} size={size} />
       <div
-        className={`${SIZE_MAP[size]} rounded-full overflow-hidden bg-gradient-to-br from-[#6D5DF6] to-[#3B82F6] flex items-center justify-center font-display font-bold text-white ring-1 ring-white/10`}
+        className={`${SIZE_MAP[size]} rounded-full overflow-hidden bg-gradient-to-br from-[#6D5DF6] via-[#3B82F6] to-[#06B6D4] flex items-center justify-center font-display font-bold text-white ring-1 ring-white/10`}
       >
         {src && !failed ? (
           <img
@@ -213,3 +273,17 @@ export function Avatar({
     </div>
   );
 }
+
+export function NameText({
+  username,
+  effect = 'none',
+  className = '',
+}: {
+  username: string;
+  effect?: NameEffectId;
+  className?: string;
+}) {
+  const effectClass = NAME_EFFECTS[effect]?.className || 'text-white';
+  return <span className={`${effectClass} ${className}`}>{username}</span>;
+}
+

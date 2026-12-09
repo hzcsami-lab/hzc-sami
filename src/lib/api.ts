@@ -1,11 +1,25 @@
 import type {
   AuditLogRecord,
   AvatarDecorationId,
+  BkashPaymentOrder,
+  BookmarkRecord,
+  CallHistoryRecord,
+  ChannelCategoryRecord,
   ChannelPermission,
   ChannelRecord,
+  ChannelType,
+  CommunityEventRecord,
   DmThreadRecord,
   FriendshipRecord,
+  GiveawayRecord,
+  GroupDmRecord,
+  LoginHistoryRecord,
+  MarketplaceItemRecord,
+  MessageAttachment,
+  MessagePoll,
   MessageRecord,
+  NameEffectId,
+  NotificationPrefs,
   OwnerServerSummary,
   OwnerStatusInfo,
   PlatformRole,
@@ -13,11 +27,23 @@ import type {
   ProfileThemeId,
   PublicUser,
   PurchaseRecord,
+  ReactionRoleBinding,
+  RefundRequestRecord,
+  ScheduledMessageRecord,
+  SecurityLogRecord,
+  ServerPermissionFlag,
   ServerRecord,
+  ServerRoleRecord,
   ServerStatus,
   ServerVisibility,
+  StoreCategoryId,
   StoreOverview,
+  StoreProductRecord,
   StoreSku,
+  SupportTicketRecord,
+  UserReportRecord,
+  UserSessionRecord,
+  WalletTransaction,
   WorkspaceSnapshot,
 } from '../types';
 
@@ -25,28 +51,12 @@ export const BRAND_MARK_URL = '/src/assets/images/nexora_brand_mark_179678162603
 export const AUTH_BACKDROP_URL = '/src/assets/images/nexora_auth_backdrop_1796781625971.jpg';
 
 export const PRESET_AVATARS = [
-  {
-    url: '/src/assets/images/avatar_preset_indigo_1796781628004.jpg',
-    label: 'Indigo Prism',
-  },
-  {
-    url: '/src/assets/images/avatar_preset_cobalt_1796781626593.jpg',
-    label: 'Cobalt Orbit',
-  },
-  {
-    url: '/src/assets/images/avatar_preset_violet_1796781626933.jpg',
-    label: 'Amethyst Crystal',
-  },
+  { url: '/src/assets/images/avatar_preset_indigo_1796781628004.jpg', label: 'Indigo Prism' },
+  { url: '/src/assets/images/avatar_preset_cobalt_1796781626593.jpg', label: 'Cobalt Orbit' },
+  { url: '/src/assets/images/avatar_preset_violet_1796781626933.jpg', label: 'Amethyst Crystal' },
 ];
 
-export const SERVER_COLOR_PALETTE = [
-  '#6D5DF6',
-  '#3B82F6',
-  '#7C3AED',
-  '#2563EB',
-  '#4F46E5',
-  '#6366F1',
-];
+export const SERVER_COLOR_PALETTE = ['#6D5DF6', '#3B82F6', '#7C3AED', '#2563EB', '#4F46E5', '#06B6D4'];
 
 export const PROFILE_THEMES: Record<
   ProfileThemeId,
@@ -78,9 +88,9 @@ export const PROFILE_THEMES: Record<
   },
   sapphire_slate: {
     label: 'Sapphire Slate',
-    cardClass: 'bg-gradient-to-b from-[#172536] via-[#161D28] to-[#12151C] border-[#0EA5E9]/40',
-    bannerFallback: 'from-[#0284C7] via-[#4F46E5] to-[#1E293B]',
-    accentClass: 'text-[#7DD3FC]',
+    cardClass: 'bg-gradient-to-b from-[#172536] via-[#161D28] to-[#12151C] border-[#06B6D4]/45',
+    bannerFallback: 'from-[#06B6D4] via-[#3B82F6] to-[#1E293B]',
+    accentClass: 'text-[#67E8F9]',
   },
 };
 
@@ -93,6 +103,16 @@ export const AVATAR_DECORATIONS: Record<
   orbital_ring: { label: 'Orbital Ring', description: 'Precision sapphire satellite ring' },
   prism_frame: { label: 'Prism Frame', description: 'Faceted obsidian diamond crest' },
   cobalt_crest: { label: 'Cobalt Crest', description: 'Segmented dual-tone shield ring' },
+  cyan_pulse_frame: { label: 'Cyan Pulse (Anim)', description: 'Animated cyan-purple flux ring' },
+  aurora_crown_frame: { label: 'Aurora Crown (Anim)', description: 'Animated prism crown ring' },
+};
+
+export const NAME_EFFECTS: Record<NameEffectId, { label: string; className: string }> = {
+  none: { label: 'Standard White', className: 'text-white' },
+  violet_shimmer: { label: 'Violet Shimmer', className: 'nexora-name-violet_shimmer' },
+  cyan_neon: { label: 'Cyan Pulse', className: 'nexora-name-cyan_neon' },
+  cobalt_wave: { label: 'Cobalt Wave', className: 'nexora-name-cobalt_wave' },
+  aurora_prism: { label: 'Aurora Prism', className: 'nexora-name-aurora_prism' },
 };
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -111,7 +131,6 @@ export function resolveWsUrl(pathWithQuery: string): string {
   return `${proto}//${window.location.host}${pathWithQuery}`;
 }
 
-// Held strictly in JS memory rather than browser storage
 let inMemoryToken: string | null = null;
 
 export function getStoredToken(): string | null {
@@ -143,7 +162,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   const method = (options.method || 'GET').toUpperCase();
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 20000);
 
   let res: Response;
   try {
@@ -157,15 +176,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   } catch (err) {
     window.clearTimeout(timeoutId);
     if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new ApiError(
-        'Request timed out while waiting for the server. Please try again.',
-        408
-      );
+      throw new ApiError('Request timed out while waiting for the server. Please try again.', 408);
     }
-    throw new ApiError(
-      'Unable to reach the NEXORA CHAT server. Check your connection and try again.',
-      0
-    );
+    throw new ApiError('Unable to reach the NEXORA CHAT server. Check your connection and try again.', 0);
   }
   window.clearTimeout(timeoutId);
 
@@ -180,32 +193,23 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
 
   if (!res.ok) {
-    if (data?.error) {
-      throw new ApiError(data.error, res.status);
-    }
-    if (res.status === 405) {
-      throw new ApiError(
-        `API route rejected ${method} ${path} (HTTP 405). Ensure the Cloudflare Worker backend handles /api/* routes.`,
-        405
-      );
-    }
-    if (res.status === 404) {
-      throw new ApiError(`API endpoint not found (${path}).`, 404);
-    }
+    if (data?.error) throw new ApiError(data.error, res.status);
+    if (res.status === 405) throw new ApiError(`API route rejected ${method} ${path} (HTTP 405).`, 405);
+    if (res.status === 404) throw new ApiError(`API endpoint not found (${path}).`, 404);
     throw new ApiError(`Request failed (${res.status})`, res.status);
   }
 
   return (data ?? {}) as T;
 }
 
-export function readFileAsDataUrl(file: File): Promise<string> {
+export function readFileAsDataUrl(file: File, maxMb = 12): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!file.type.startsWith('image/')) {
       reject(new Error('Please select a PNG, JPG, WEBP, or GIF image.'));
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      reject(new Error('Image file must be smaller than 5 MB.'));
+    if (file.size > maxMb * 1024 * 1024) {
+      reject(new Error(`Image file must be smaller than ${maxMb} MB.`));
       return;
     }
     const reader = new FileReader();
@@ -215,153 +219,299 @@ export function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
+export function readAnyFileAsDataUrl(file: File, maxMb = 12): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (file.size > maxMb * 1024 * 1024) {
+      reject(new Error(`File exceeds ${maxMb} MB limit.`));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Failed to read file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Failed to encode audio blob.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export const api = {
-  register(payload: {
-    username: string;
-    email: string;
-    password: string;
-    avatarUrl?: string;
-  }): Promise<{ token: string; user: PublicUser }> {
-    return request('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+  // Auth & 2FA & Security
+  register(payload: { username: string; email: string; password: string; avatarUrl?: string }): Promise<{ token: string; user: PublicUser }> {
+    return request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) });
   },
-
-  login(payload: { identifier: string; password: string }): Promise<{ token: string; user: PublicUser }> {
-    return request('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  firebaseSession(payload: {
-    idToken: string;
+  login(payload: { identifier: string; password: string }): Promise<{
+    token?: string;
+    user?: PublicUser;
+    requiresTwoFactor?: boolean;
+    challengeToken?: string;
     username?: string;
-    avatarUrl?: string;
-  }): Promise<{ token: string; user: PublicUser }> {
-    return request('/api/auth/firebase', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+  }> {
+    return request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) });
   },
-
+  verifyLoginTwoFactor(payload: { challengeToken: string; code: string }): Promise<{ token: string; user: PublicUser }> {
+    return request('/api/auth/2fa/verify-login', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  firebaseSession(payload: { idToken: string; username?: string; avatarUrl?: string }): Promise<{ token: string; user: PublicUser }> {
+    return request('/api/auth/firebase', { method: 'POST', body: JSON.stringify(payload) });
+  },
   logout(): Promise<{ ok: boolean }> {
     return request('/api/auth/logout', { method: 'POST' });
   },
+  getSecurityOverview(): Promise<{
+    twoFactorEnabled: boolean;
+    backupCodesRemaining: number;
+    sessions: Array<UserSessionRecord & { isCurrent?: boolean }>;
+    loginHistory: LoginHistoryRecord[];
+  }> {
+    return request('/api/security/overview');
+  },
+  setupTwoFactor(): Promise<{ secret: string; otpauthUri: string }> {
+    return request('/api/security/2fa/setup', { method: 'POST' });
+  },
+  enableTwoFactor(code: string): Promise<{ enabled: boolean; backupCodes: string[]; user: PublicUser }> {
+    return request('/api/security/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) });
+  },
+  disableTwoFactor(code: string): Promise<{ enabled: boolean; user: PublicUser }> {
+    return request('/api/security/2fa/disable', { method: 'POST', body: JSON.stringify({ code }) });
+  },
+  revokeSession(sessionId: string): Promise<{ revoked: boolean }> {
+    return request(`/api/security/sessions/${sessionId}`, { method: 'DELETE' });
+  },
 
+  // Workspace & Uploads & Profile
   getWorkspace(): Promise<WorkspaceSnapshot> {
     return request('/api/workspace');
   },
-
   uploadImage(
     dataUrl: string,
-    purpose: 'chat' | 'avatar' | 'banner' | 'server_icon' = 'chat'
-  ): Promise<{ url: string }> {
-    return request('/api/uploads', {
-      method: 'POST',
-      body: JSON.stringify({ dataUrl, purpose }),
-    });
+    purpose: 'chat' | 'avatar' | 'banner' | 'server_icon' | 'audio' | 'file' | 'support' = 'chat'
+  ): Promise<{ url: string; mimeType?: string; sizeBytes?: number; kind?: 'image' | 'audio' | 'file' }> {
+    return request('/api/uploads', { method: 'POST', body: JSON.stringify({ dataUrl, purpose }) });
   },
-
   updateProfile(payload: {
     username?: string;
     bio?: string;
+    customStatusEmoji?: string | null;
+    customStatusText?: string | null;
     avatarUrl?: string;
     bannerUrl?: string | null;
+    profileBgUrl?: string | null;
+    profileMusicUrl?: string | null;
     profileTheme?: ProfileThemeId;
     avatarDecoration?: AvatarDecorationId;
+    nameEffect?: NameEffectId;
     statusPreference?: PresenceStatus;
   }): Promise<{ user: PublicUser }> {
-    return request('/api/profile', {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
+    return request('/api/profile', { method: 'PATCH', body: JSON.stringify(payload) });
+  },
+  updateNotificationPrefs(payload: { dnd?: boolean; soundEnabled?: boolean; toggleMuteTargetId?: string }): Promise<{ notificationPrefs: NotificationPrefs }> {
+    return request('/api/notifications/preferences', { method: 'PATCH', body: JSON.stringify(payload) });
   },
 
-  // Premium Store
+  // Calls & WebRTC
+  getCallConfig(): Promise<{ iceServers: RTCIceServer[]; turnConfigured: boolean }> {
+    return request('/api/calls/config');
+  },
+  getCallHistory(): Promise<{ history: CallHistoryRecord[] }> {
+    return request('/api/calls/history');
+  },
+  startCallLog(payload: { callId: string; scope: 'dm' | 'group_dm' | 'voice_channel'; targetId: string; mediaMode: 'audio' | 'video' }): Promise<{ call: CallHistoryRecord }> {
+    return request('/api/calls/start', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  endCallLog(callId: string): Promise<{ ok: boolean }> {
+    return request(`/api/calls/${callId}/end`, { method: 'POST' });
+  },
+
+  // Group DMs
+  createGroupDm(payload: { name?: string; participantIds: string[] }): Promise<{ group: GroupDmRecord; users: PublicUser[] }> {
+    return request('/api/group-dms', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  updateGroupDm(groupId: string, payload: { name?: string; addUserId?: string; removeUserId?: string }): Promise<{ group: GroupDmRecord; users: PublicUser[] }> {
+    return request(`/api/group-dms/${groupId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+  },
+  leaveGroupDm(groupId: string): Promise<{ left: boolean; groupId: string }> {
+    return request(`/api/group-dms/${groupId}/leave`, { method: 'POST' });
+  },
+
+  // Bookmarks, Scheduled Messages, Blocks & Reports
+  getBookmarks(): Promise<{ bookmarks: BookmarkRecord[] }> {
+    return request('/api/bookmarks');
+  },
+  addBookmark(messageId: string): Promise<{ bookmark: BookmarkRecord }> {
+    return request('/api/bookmarks', { method: 'POST', body: JSON.stringify({ messageId }) });
+  },
+  removeBookmark(idOrMsgId: string): Promise<{ deleted: boolean }> {
+    return request(`/api/bookmarks/${idOrMsgId}`, { method: 'DELETE' });
+  },
+  getScheduledMessages(): Promise<{ scheduledMessages: ScheduledMessageRecord[] }> {
+    return request('/api/scheduled-messages');
+  },
+  scheduleMessage(payload: { targetType: 'channel' | 'dm' | 'group_dm'; targetId: string; content: string; deliverAt: string }): Promise<{ scheduledMessage: ScheduledMessageRecord }> {
+    return request('/api/scheduled-messages', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  cancelScheduledMessage(id: string): Promise<{ cancelled: boolean }> {
+    return request(`/api/scheduled-messages/${id}`, { method: 'DELETE' });
+  },
+  blockUser(targetUserId: string): Promise<{ blockedUserIds: string[] }> {
+    return request('/api/blocks', { method: 'POST', body: JSON.stringify({ targetUserId }) });
+  },
+  unblockUser(targetUserId: string): Promise<{ blockedUserIds: string[] }> {
+    return request(`/api/blocks/${targetUserId}`, { method: 'DELETE' });
+  },
+  submitReport(payload: { targetType: 'user' | 'message' | 'server'; targetId: string; targetLabel: string; reason: string }): Promise<{ report: UserReportRecord }> {
+    return request('/api/reports', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  // Store & bKash & Wallet & Refunds
   getStoreCatalog(): Promise<StoreOverview> {
     return request('/api/store/catalog');
   },
-
+  claimFreeStoreItem(productId: string): Promise<{ user: PublicUser; product: StoreProductRecord }> {
+    return request('/api/store/claim-free', { method: 'POST', body: JSON.stringify({ productId }) });
+  },
+  equipStoreItem(productId: string): Promise<{ user: PublicUser }> {
+    return request('/api/store/equip', { method: 'POST', body: JSON.stringify({ productId }) });
+  },
   createCheckoutSession(sku: StoreSku): Promise<{ checkoutUrl: string; sessionId: string }> {
-    return request('/api/store/checkout', {
-      method: 'POST',
-      body: JSON.stringify({ sku }),
-    });
+    return request('/api/store/checkout', { method: 'POST', body: JSON.stringify({ sku }) });
+  },
+  verifyCheckoutSession(sessionId: string): Promise<{ user: PublicUser; purchase: PurchaseRecord }> {
+    return request('/api/store/verify-session', { method: 'POST', body: JSON.stringify({ sessionId }) });
+  },
+  submitBkashOrder(payload: {
+    itemType: BkashPaymentOrder['itemType'];
+    itemId: string;
+    senderNumber: string;
+    trxId: string;
+    notes?: string;
+  }): Promise<{ order: BkashPaymentOrder }> {
+    return request('/api/payments/bkash/orders', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  getWallet(): Promise<{
+    bkashNumber: string;
+    orders: BkashPaymentOrder[];
+    transactions: WalletTransaction[];
+    refunds: RefundRequestRecord[];
+    nitroTier: string;
+    nitroExpiresAt: string | null;
+    boostCredits: number;
+  }> {
+    return request('/api/wallet');
+  },
+  submitRefundRequest(payload: { orderId: string; reason: string }): Promise<{ refund: RefundRequestRecord }> {
+    return request('/api/wallet/refunds', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  verifyCheckoutSession(
-    sessionId: string
-  ): Promise<{ user: PublicUser; purchase: PurchaseRecord }> {
-    return request('/api/store/verify-session', {
-      method: 'POST',
-      body: JSON.stringify({ sessionId }),
-    });
+  // Support Center
+  getSupportTickets(): Promise<{ tickets: SupportTicketRecord[] }> {
+    return request('/api/support/tickets');
+  },
+  createSupportTicket(payload: {
+    subject: string;
+    category: SupportTicketRecord['category'];
+    priority: SupportTicketRecord['priority'];
+    message: string;
+    attachmentUrl?: string | null;
+  }): Promise<{ ticket: SupportTicketRecord }> {
+    return request('/api/support/tickets', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  replySupportTicket(ticketId: string, payload: { content: string; attachmentUrl?: string | null }): Promise<{ ticket: SupportTicketRecord }> {
+    return request(`/api/support/tickets/${ticketId}/messages`, { method: 'POST', body: JSON.stringify(payload) });
+  },
+  updateSupportTicketStatus(ticketId: string, status: SupportTicketRecord['status']): Promise<{ ticket: SupportTicketRecord }> {
+    return request(`/api/support/tickets/${ticketId}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
   },
 
-  // Owner Dashboard & RBAC
+  // XP, Events, Giveaways, Marketplace, AI
+  getLeaderboard(serverId?: string): Promise<{ leaderboard: Array<{ rank: number; user: PublicUser }> }> {
+    return request(`/api/xp/leaderboard${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`);
+  },
+  claimDailyXp(): Promise<{ user: PublicUser; xpGranted: number; leveledUp: boolean; newLevel: number }> {
+    return request('/api/xp/daily', { method: 'POST' });
+  },
+  claimWeeklyXp(): Promise<{ user: PublicUser; xpGranted: number; leveledUp: boolean; newLevel: number }> {
+    return request('/api/xp/weekly', { method: 'POST' });
+  },
+  getEvents(): Promise<{ events: CommunityEventRecord[] }> {
+    return request('/api/community/events');
+  },
+  createEvent(payload: { serverId?: string | null; title: string; category: CommunityEventRecord['category']; description: string; startsAt: string; badgeAwarded?: string }): Promise<{ event: CommunityEventRecord }> {
+    return request('/api/community/events', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  toggleEventRsvp(eventId: string): Promise<{ event: CommunityEventRecord }> {
+    return request(`/api/community/events/${eventId}/rsvp`, { method: 'POST' });
+  },
+  recordEventWinner(eventId: string, winnerUserId: string): Promise<{ event: CommunityEventRecord }> {
+    return request(`/api/community/events/${eventId}/winner`, { method: 'POST', body: JSON.stringify({ winnerUserId }) });
+  },
+  getGiveaways(): Promise<{ giveaways: GiveawayRecord[] }> {
+    return request('/api/community/giveaways');
+  },
+  createGiveaway(payload: { serverId?: string | null; title: string; prize: string; description: string; endsAt: string; winnerCount?: number }): Promise<{ giveaway: GiveawayRecord }> {
+    return request('/api/community/giveaways', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  enterGiveaway(giveawayId: string): Promise<{ giveaway: GiveawayRecord }> {
+    return request(`/api/community/giveaways/${giveawayId}/enter`, { method: 'POST' });
+  },
+  drawGiveaway(giveawayId: string): Promise<{ giveaway: GiveawayRecord }> {
+    return request(`/api/community/giveaways/${giveawayId}/draw`, { method: 'POST' });
+  },
+  getMarketplace(): Promise<{ items: MarketplaceItemRecord[]; payoutsEnabled: boolean; payoutNotice: string }> {
+    return request('/api/marketplace');
+  },
+  submitMarketplaceItem(payload: { title: string; description: string; category: StoreCategoryId; priceBdt: number; previewUrl?: string | null; previewCss?: string }): Promise<{ item: MarketplaceItemRecord }> {
+    return request('/api/marketplace', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  reportMarketplaceCopyright(itemId: string, reason: string): Promise<{ ok: boolean }> {
+    return request(`/api/marketplace/${itemId}/report`, { method: 'POST', body: JSON.stringify({ reason }) });
+  },
+  getAiStatus(): Promise<{ available: boolean; model: string | null }> {
+    return request('/api/ai/status');
+  },
+  askAiAssistant(payload: { task: 'chat' | 'server_setup' | 'rules_faq' | 'support_help'; prompt: string; serverName?: string; channelName?: string }): Promise<{ answer: string }> {
+    return request('/api/ai/assist', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  translateMessage(text: string, targetLanguage: string): Promise<{ translatedText: string; targetLanguage: string }> {
+    return request('/api/ai/translate', { method: 'POST', body: JSON.stringify({ text, targetLanguage }) });
+  },
+
+  // Owner Governance & Admin Consoles
   getOwnerStatus(): Promise<OwnerStatusInfo> {
     return request('/api/owner/status');
   },
-
   claimFirstOwner(passcode: string): Promise<{ user: PublicUser }> {
-    return request('/api/owner/claim', {
-      method: 'POST',
-      body: JSON.stringify({ passcode }),
-    });
+    return request('/api/owner/claim', { method: 'POST', body: JSON.stringify({ passcode }) });
   },
-
   elevateToOwner(passcode: string): Promise<{ user: PublicUser }> {
-    return request('/api/owner/elevate', {
-      method: 'POST',
-      body: JSON.stringify({ passcode }),
-    });
+    return request('/api/owner/elevate', { method: 'POST', body: JSON.stringify({ passcode }) });
   },
-
-  getOwnerServers(filters?: {
-    visibility?: 'all' | ServerVisibility;
-    status?: 'all' | ServerStatus;
-    q?: string;
-  }): Promise<{ servers: OwnerServerSummary[] }> {
+  getOwnerServers(filters?: { visibility?: 'all' | ServerVisibility; status?: 'all' | ServerStatus; q?: string }): Promise<{ servers: OwnerServerSummary[] }> {
     const params = new URLSearchParams();
-    if (filters?.visibility && filters.visibility !== 'all') {
-      params.set('visibility', filters.visibility);
-    }
-    if (filters?.status && filters.status !== 'all') {
-      params.set('status', filters.status);
-    }
-    if (filters?.q?.trim()) {
-      params.set('q', filters.q.trim());
-    }
+    if (filters?.visibility && filters.visibility !== 'all') params.set('visibility', filters.visibility);
+    if (filters?.status && filters.status !== 'all') params.set('status', filters.status);
+    if (filters?.q?.trim()) params.set('q', filters.q.trim());
     const qs = params.toString();
     return request(`/api/owner/servers${qs ? `?${qs}` : ''}`);
   },
-
-  updateOwnerServer(
-    serverId: string,
-    payload: { status?: ServerStatus; visibility?: ServerVisibility; reason?: string }
-  ): Promise<{ server: OwnerServerSummary }> {
-    return request(`/api/owner/servers/${serverId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
+  updateOwnerServer(serverId: string, payload: { status?: ServerStatus; visibility?: ServerVisibility; verifiedBadge?: boolean }): Promise<{ server: OwnerServerSummary }> {
+    return request(`/api/owner/servers/${serverId}`, { method: 'PATCH', body: JSON.stringify(payload) });
   },
-
   getOwnerUsers(): Promise<{ users: PublicUser[] }> {
     return request('/api/owner/users');
   },
-
-  updateUserPlatformRole(
-    userId: string,
-    platformRole: PlatformRole
-  ): Promise<{ user: PublicUser }> {
-    return request(`/api/owner/users/${userId}/role`, {
-      method: 'PATCH',
-      body: JSON.stringify({ platformRole }),
-    });
+  updateUserPlatformRole(userId: string, platformRole: PlatformRole): Promise<{ user: PublicUser }> {
+    return request(`/api/owner/users/${userId}/role`, { method: 'PATCH', body: JSON.stringify({ platformRole }) });
   },
-
+  moderatePlatformUser(userId: string, action: 'ban' | 'unban' | 'suspend' | 'unsuspend', reason?: string): Promise<{ user: PublicUser }> {
+    return request(`/api/owner/users/${userId}/ban`, { method: 'POST', body: JSON.stringify({ action, reason }) });
+  },
   getAuditLogs(filters?: { action?: string; q?: string }): Promise<{ logs: AuditLogRecord[] }> {
     const params = new URLSearchParams();
     if (filters?.action) params.set('action', filters.action);
@@ -369,164 +519,178 @@ export const api = {
     const qs = params.toString();
     return request(`/api/owner/audit-logs${qs ? `?${qs}` : ''}`);
   },
+  getOwnerPayments(): Promise<{ orders: BkashPaymentOrder[]; refunds: RefundRequestRecord[] }> {
+    return request('/api/owner/payments');
+  },
+  approveBkashOrder(orderId: string): Promise<{ order: BkashPaymentOrder }> {
+    return request(`/api/owner/payments/${orderId}/approve`, { method: 'POST' });
+  },
+  rejectBkashOrder(orderId: string, reason: string): Promise<{ order: BkashPaymentOrder }> {
+    return request(`/api/owner/payments/${orderId}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
+  },
+  resolveRefundRequest(refundId: string, status: 'APPROVED' | 'REJECTED', adminNote?: string): Promise<{ refund: RefundRequestRecord }> {
+    return request(`/api/owner/refunds/${refundId}`, { method: 'PATCH', body: JSON.stringify({ status, adminNote }) });
+  },
+  getOwnerSupportTickets(): Promise<{ tickets: SupportTicketRecord[] }> {
+    return request('/api/owner/support/tickets');
+  },
+  getOwnerSecurity(): Promise<{
+    analytics: Record<string, number>;
+    securityLogs: SecurityLogRecord[];
+    loginHistory: LoginHistoryRecord[];
+    reports: UserReportRecord[];
+  }> {
+    return request('/api/owner/security');
+  },
+  resolveUserReport(reportId: string, status: 'RESOLVED' | 'DISMISSED'): Promise<{ report: UserReportRecord }> {
+    return request(`/api/owner/reports/${reportId}`, { method: 'POST', body: JSON.stringify({ status }) });
+  },
+  createStoreProduct(payload: { title: string; description: string; category: StoreCategoryId; priceBdt: number; isLimited?: boolean; stock?: number | null }): Promise<{ product: StoreProductRecord }> {
+    return request('/api/owner/store/items', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  updateStoreProduct(itemId: string, payload: { priceBdt?: number; active?: boolean; stock?: number | null; title?: string }): Promise<{ product: StoreProductRecord }> {
+    return request(`/api/owner/store/items/${itemId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+  },
+  reviewMarketplaceItem(itemId: string, status: 'APPROVED' | 'REJECTED', rejectReason?: string): Promise<{ item: MarketplaceItemRecord }> {
+    return request(`/api/owner/marketplace/${itemId}`, { method: 'PATCH', body: JSON.stringify({ status, rejectReason }) });
+  },
 
+  // Servers, Studio, Channels, Roles, Boosts, Backup
   getPublicServers(): Promise<{ servers: OwnerServerSummary[] }> {
     return request('/api/servers/public');
   },
-
-  joinPublicServer(serverId: string): Promise<{
-    server: ServerRecord;
-    channels: ChannelRecord[];
-    members: PublicUser[];
-  }> {
+  joinPublicServer(serverId: string): Promise<{ server: ServerRecord; channels: ChannelRecord[]; members: PublicUser[] }> {
     return request(`/api/servers/${serverId}/join-public`, { method: 'POST' });
   },
-
-  createServer(payload: {
-    name: string;
-    iconUrl?: string | null;
-    iconColor?: string;
-    visibility?: ServerVisibility;
-    template?: 'community' | 'blank';
-  }): Promise<{ server: ServerRecord; channels: ChannelRecord[] }> {
-    return request('/api/servers', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+  joinServerBySlug(slug: string): Promise<{ server: ServerRecord; channels: ChannelRecord[]; members: PublicUser[] }> {
+    return request(`/api/servers/slug/${encodeURIComponent(slug)}/join`, { method: 'POST' });
   },
-
+  createServer(payload: { name: string; iconUrl?: string | null; iconColor?: string; visibility?: ServerVisibility; template?: 'community' | 'blank' }): Promise<{ server: ServerRecord; channels: ChannelRecord[]; categories?: ChannelCategoryRecord[]; roles?: ServerRoleRecord[] }> {
+    return request('/api/servers', { method: 'POST', body: JSON.stringify(payload) });
+  },
   updateServer(
     serverId: string,
     payload: {
       name?: string;
       iconUrl?: string | null;
+      bannerUrl?: string | null;
       iconColor?: string;
+      themeAccent?: string;
+      slug?: string | null;
+      welcomeMessage?: string;
+      autoModKeywords?: string[];
       visibility?: ServerVisibility;
       regenerateInvite?: boolean;
     }
   ): Promise<{ server: ServerRecord }> {
-    return request(`/api/servers/${serverId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
+    return request(`/api/servers/${serverId}`, { method: 'PATCH', body: JSON.stringify(payload) });
   },
-
   deleteServer(serverId: string): Promise<{ deleted: boolean; serverId: string }> {
     return request(`/api/servers/${serverId}`, { method: 'DELETE' });
   },
-
-  joinServer(inviteCode: string): Promise<{
-    server: ServerRecord;
-    channels: ChannelRecord[];
-    members: PublicUser[];
-    alreadyMember?: boolean;
-  }> {
-    return request('/api/servers/join', {
-      method: 'POST',
-      body: JSON.stringify({ inviteCode }),
-    });
+  joinServer(inviteCode: string): Promise<{ server: ServerRecord; channels: ChannelRecord[]; categories?: ChannelCategoryRecord[]; roles?: ServerRoleRecord[]; members: PublicUser[]; alreadyMember?: boolean }> {
+    return request('/api/servers/join', { method: 'POST', body: JSON.stringify({ inviteCode }) });
   },
-
   leaveServer(serverId: string): Promise<{ left: boolean; serverId: string }> {
     return request(`/api/servers/${serverId}/leave`, { method: 'POST' });
   },
-
+  boostServer(serverId: string): Promise<{ server: ServerRecord; user: PublicUser }> {
+    return request(`/api/servers/${serverId}/boost`, { method: 'POST' });
+  },
+  createCategory(serverId: string, name: string): Promise<{ category: ChannelCategoryRecord }> {
+    return request(`/api/servers/${serverId}/categories`, { method: 'POST', body: JSON.stringify({ name }) });
+  },
+  createServerRole(serverId: string, payload: { name: string; color: string; permissions: ServerPermissionFlag[] }): Promise<{ role: ServerRoleRecord }> {
+    return request(`/api/servers/${serverId}/roles`, { method: 'POST', body: JSON.stringify(payload) });
+  },
+  assignMemberRoles(serverId: string, userId: string, roleIds: string[]): Promise<{ server: ServerRecord }> {
+    return request(`/api/servers/${serverId}/members/${userId}/roles`, { method: 'POST', body: JSON.stringify({ roleIds }) });
+  },
+  moderateServerMember(serverId: string, userId: string, action: 'kick' | 'timeout' | 'ban' | 'unban', minutes?: number): Promise<{ server: ServerRecord }> {
+    return request(`/api/servers/${serverId}/members/${userId}/moderate`, { method: 'POST', body: JSON.stringify({ action, minutes }) });
+  },
+  createReactionRole(serverId: string, payload: { channelId: string; messageId: string; emoji: string; roleId: string }): Promise<{ reactionRole: ReactionRoleBinding }> {
+    return request(`/api/servers/${serverId}/reaction-roles`, { method: 'POST', body: JSON.stringify(payload) });
+  },
+  getServerAnalytics(serverId: string): Promise<{ analytics: Record<string, number> }> {
+    return request(`/api/servers/${serverId}/analytics`);
+  },
+  exportServerBackup(serverId: string): Promise<{ backup: unknown }> {
+    return request(`/api/servers/${serverId}/backup`);
+  },
+  restoreServerBackup(serverId: string, backup: unknown): Promise<{ restored: boolean; server: ServerRecord }> {
+    return request(`/api/servers/${serverId}/restore`, { method: 'POST', body: JSON.stringify({ backup }) });
+  },
   createChannel(
     serverId: string,
-    payload: { name: string; description: string; permission: ChannelPermission }
+    payload: { name: string; description: string; permission: ChannelPermission; type?: ChannelType; categoryId?: string | null; isTemporary?: boolean; ttlMinutes?: number }
   ): Promise<{ channel: ChannelRecord }> {
-    return request(`/api/servers/${serverId}/channels`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return request(`/api/servers/${serverId}/channels`, { method: 'POST', body: JSON.stringify(payload) });
   },
-
-  updateChannel(
-    channelId: string,
-    payload: { name?: string; description?: string; permission?: ChannelPermission }
-  ): Promise<{ channel: ChannelRecord }> {
-    return request(`/api/channels/${channelId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
+  updateChannel(channelId: string, payload: { name?: string; description?: string; permission?: ChannelPermission; categoryId?: string | null }): Promise<{ channel: ChannelRecord }> {
+    return request(`/api/channels/${channelId}`, { method: 'PATCH', body: JSON.stringify(payload) });
   },
-
   deleteChannel(channelId: string): Promise<{ deleted: boolean; channelId: string }> {
     return request(`/api/channels/${channelId}`, { method: 'DELETE' });
   },
 
-  getMessages(targetType: 'channel' | 'dm', targetId: string): Promise<{ messages: MessageRecord[] }> {
+  // Messages
+  getMessages(targetType: 'channel' | 'dm' | 'group_dm', targetId: string): Promise<{ messages: MessageRecord[] }> {
     return request(`/api/messages/${targetType}/${targetId}`);
   },
-
   sendMessage(
-    targetType: 'channel' | 'dm',
+    targetType: 'channel' | 'dm' | 'group_dm',
     targetId: string,
     payload: {
       content: string;
       imageUrl?: string | null;
+      attachments?: MessageAttachment[];
+      stickerUrl?: string | null;
+      poll?: { question: string; options: string[]; multiSelect?: boolean } | null;
       replyToId?: string | null;
       clientNonce?: string;
     }
   ): Promise<{ message: MessageRecord }> {
-    return request(`/api/messages/${targetType}/${targetId}`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return request(`/api/messages/${targetType}/${targetId}`, { method: 'POST', body: JSON.stringify(payload) });
   },
-
   editMessage(messageId: string, content: string): Promise<{ message: MessageRecord }> {
-    return request(`/api/messages/${messageId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ content }),
-    });
+    return request(`/api/messages/${messageId}`, { method: 'PATCH', body: JSON.stringify({ content }) });
   },
-
   deleteMessage(messageId: string): Promise<{ deleted: boolean; messageId: string }> {
     return request(`/api/messages/${messageId}`, { method: 'DELETE' });
   },
-
   toggleReaction(messageId: string, emoji: string): Promise<{ message: MessageRecord }> {
-    return request(`/api/messages/${messageId}/reactions`, {
-      method: 'POST',
-      body: JSON.stringify({ emoji }),
-    });
+    return request(`/api/messages/${messageId}/reactions`, { method: 'POST', body: JSON.stringify({ emoji }) });
   },
-
+  togglePinMessage(messageId: string): Promise<{ message: MessageRecord }> {
+    return request(`/api/messages/${messageId}/pin`, { method: 'POST' });
+  },
+  forwardMessage(messageId: string, targetType: 'channel' | 'dm' | 'group_dm', targetId: string): Promise<{ message: MessageRecord }> {
+    return request(`/api/messages/${messageId}/forward`, { method: 'POST', body: JSON.stringify({ targetType, targetId }) });
+  },
+  votePoll(messageId: string, optionId: string): Promise<{ message: MessageRecord }> {
+    return request(`/api/messages/${messageId}/poll-vote`, { method: 'POST', body: JSON.stringify({ optionId }) });
+  },
   markRead(targetId: string): Promise<{ ok: boolean }> {
     return request(`/api/read/${targetId}`, { method: 'POST' });
   },
 
-  sendFriendRequest(username: string): Promise<{
-    friendship: FriendshipRecord;
-    targetUser: PublicUser;
-    dmThread?: DmThreadRecord;
-  }> {
-    return request('/api/friends/request', {
-      method: 'POST',
-      body: JSON.stringify({ username }),
-    });
+  // Friends & DMs
+  sendFriendRequest(username: string): Promise<{ friendship: FriendshipRecord; targetUser: PublicUser; dmThread?: DmThreadRecord }> {
+    return request('/api/friends/request', { method: 'POST', body: JSON.stringify({ username }) });
   },
-
-  acceptFriendRequest(friendshipId: string): Promise<{
-    friendship: FriendshipRecord;
-    dmThread: DmThreadRecord;
-  }> {
+  acceptFriendRequest(friendshipId: string): Promise<{ friendship: FriendshipRecord; dmThread: DmThreadRecord }> {
     return request(`/api/friends/${friendshipId}/accept`, { method: 'POST' });
   },
-
   rejectFriendRequest(friendshipId: string): Promise<{ removed: boolean }> {
     return request(`/api/friends/${friendshipId}/reject`, { method: 'POST' });
   },
-
   removeFriend(friendUserId: string): Promise<{ removed: boolean }> {
     return request(`/api/friends/${friendUserId}`, { method: 'DELETE' });
   },
-
   openDm(targetUserId: string): Promise<{ thread: DmThreadRecord; targetUser: PublicUser }> {
-    return request('/api/dms/open', {
-      method: 'POST',
-      body: JSON.stringify({ targetUserId }),
-    });
+    return request('/api/dms/open', { method: 'POST', body: JSON.stringify({ targetUserId }) });
   },
 };
+
+export type { MessagePoll };

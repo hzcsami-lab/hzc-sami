@@ -6,6 +6,9 @@
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --nexora-purple: #6D5DF6;
+    --nexora-blue: #3B82F6;
+    --nexora-cyan: #06B6D4;
   }
 
   html,
@@ -45,6 +48,73 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.22);
+}
+
+@keyframes nexoraOrbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes nexoraShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.nexora-spin-slow {
+  animation: nexoraOrbit 9s linear infinite;
+}
+
+.nexora-name-violet_shimmer {
+  background: linear-gradient(90deg, #C4B5FD, #6D5DF6, #A855F7, #C4B5FD);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: nexoraShimmer 4s ease infinite;
+}
+
+.nexora-name-cyan_neon {
+  background: linear-gradient(90deg, #22D3EE, #3B82F6, #06B6D4);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: nexoraShimmer 3.5s ease infinite;
+}
+
+.nexora-name-cobalt_wave {
+  background: linear-gradient(90deg, #93C5FD, #3B82F6, #6D5DF6);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: nexoraShimmer 5s ease infinite;
+}
+
+.nexora-name-aurora_prism {
+  background: linear-gradient(90deg, #8E82FF, #3B82F6, #22D3EE, #C084FC);
+  background-size: 250% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: nexoraShimmer 3s ease infinite;
+}
+
+.nexora-banner-animated {
+  background: linear-gradient(120deg, #4F46E5, #6D5DF6, #06B6D4, #3B82F6);
+  background-size: 260% 260%;
+  animation: nexoraShimmer 8s ease infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

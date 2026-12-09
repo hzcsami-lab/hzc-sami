@@ -8,6 +8,8 @@ export type ServerStatus = 'active' | 'suspended' | 'archived';
 
 export type ChannelPermission = 'everyone' | 'owner_only';
 
+export type ChannelType = 'text' | 'voice';
+
 export type PremiumFeatureKey =
   | 'custom_avatar'
   | 'profile_banner'
@@ -15,6 +17,8 @@ export type PremiumFeatureKey =
   | 'profile_decoration';
 
 export type StoreSku = PremiumFeatureKey | 'premium_bundle';
+
+export type NitroTier = 'none' | 'monthly' | 'yearly';
 
 export type ProfileThemeId =
   | 'default'
@@ -28,19 +32,105 @@ export type AvatarDecorationId =
   | 'nexora_halo'
   | 'orbital_ring'
   | 'prism_frame'
-  | 'cobalt_crest';
+  | 'cobalt_crest'
+  | 'cyan_pulse_frame'
+  | 'aurora_crown_frame';
+
+export type NameEffectId =
+  | 'none'
+  | 'violet_shimmer'
+  | 'cyan_neon'
+  | 'cobalt_wave'
+  | 'aurora_prism';
+
+export type StoreCategoryId =
+  | 'avatar_frames'
+  | 'animated_frames'
+  | 'profile_banners'
+  | 'animated_banners'
+  | 'custom_badges'
+  | 'profile_themes'
+  | 'name_effects'
+  | 'emoji_packs'
+  | 'sticker_packs'
+  | 'server_decorations'
+  | 'server_icons'
+  | 'nitro_plans'
+  | 'boost_packs';
+
+export type ServerPermissionFlag =
+  | 'manage_channels'
+  | 'manage_roles'
+  | 'kick_members'
+  | 'ban_members'
+  | 'moderate_messages'
+  | 'send_messages'
+  | 'pin_messages'
+  | 'manage_events';
+
+export interface UserStats {
+  messagesSent: number;
+  serversJoined: number;
+  voiceMinutes: number;
+  boostsGiven: number;
+}
+
+export interface AchievementRecord {
+  id: string;
+  title: string;
+  description: string;
+  badgeIcon: string;
+  unlockedAt: string;
+}
+
+export interface EquippedItems {
+  avatarFrameId?: string | null;
+  bannerItemId?: string | null;
+  themeItemId?: string | null;
+  nameEffect: NameEffectId;
+  badgeIds: string[];
+  profileBgUrl?: string | null;
+  emojiPackIds: string[];
+  stickerPackIds: string[];
+}
+
+export interface NotificationPrefs {
+  dnd: boolean;
+  soundEnabled: boolean;
+  mutedTargetIds: string[];
+}
 
 export interface PublicUser {
   id: string;
+  nexoraId: string;
   username: string;
   avatarUrl: string;
   bannerUrl: string | null;
   profileTheme: ProfileThemeId;
   avatarDecoration: AvatarDecorationId;
   bio: string;
+  customStatusEmoji?: string | null;
+  customStatusText?: string | null;
+  nameEffect: NameEffectId;
+  badges: string[];
+  profileBgUrl?: string | null;
+  profileMusicUrl?: string | null;
+  nitroTier: NitroTier;
+  nitroExpiresAt: string | null;
+  boostCredits: number;
+  xp: number;
+  level: number;
+  streakDays: number;
+  achievements: AchievementRecord[];
+  equippedItems: EquippedItems;
+  stats: UserStats;
+  twoFactorEnabled: boolean;
+  isSuspended?: boolean;
+  isBanned?: boolean;
   platformRole: PlatformRole;
   isVerifiedOwner: boolean;
   entitlements: PremiumFeatureKey[];
+  ownedStoreItemIds: string[];
   statusPreference: PresenceStatus;
   effectiveStatus: PresenceStatus;
   createdAt: string;
@@ -53,6 +143,28 @@ export interface PremiumCatalogItem {
   priceCents: number;
   grants: PremiumFeatureKey[];
   isBundle: boolean;
+}
+
+export interface StoreProductRecord {
+  id: string;
+  category: StoreCategoryId;
+  title: string;
+  description: string;
+  priceBdt: number;
+  isFree: boolean;
+  isLimited: boolean;
+  stock: number | null;
+  active: boolean;
+  animated: boolean;
+  previewType: 'frame' | 'banner' | 'badge' | 'theme' | 'name_effect' | 'pack' | 'server' | 'nitro' | 'boost';
+  previewValue: string;
+  grantFeature?: PremiumFeatureKey;
+  grantDecoration?: AvatarDecorationId;
+  grantTheme?: ProfileThemeId;
+  grantNameEffect?: NameEffectId;
+  nitroPlan?: 'monthly' | 'yearly';
+  boostPackAmount?: number;
+  createdAt: string;
 }
 
 export interface PurchaseRecord {
@@ -68,25 +180,125 @@ export interface PurchaseRecord {
   createdAt: string;
 }
 
+export interface BkashPaymentOrder {
+  id: string;
+  orderRef: string;
+  userId: string;
+  username: string;
+  itemType: 'store_product' | 'marketplace_item' | 'nitro' | 'server_boost';
+  itemId: string;
+  itemTitle: string;
+  amountBdt: number;
+  bkashReceiverNumber: string;
+  senderNumber: string;
+  trxId: string;
+  notes?: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  reviewedBy?: string;
+  reviewedAt?: string;
+  rejectReason?: string;
+  createdAt: string;
+}
+
+export interface WalletTransaction {
+  id: string;
+  userId: string;
+  kind: 'purchase' | 'nitro' | 'boost' | 'reward' | 'refund';
+  title: string;
+  amountBdt: number;
+  reference: string;
+  status: 'COMPLETED' | 'PENDING' | 'REJECTED';
+  createdAt: string;
+}
+
+export interface RefundRequestRecord {
+  id: string;
+  userId: string;
+  username: string;
+  orderId: string;
+  orderRef: string;
+  amountBdt: number;
+  reason: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  adminNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChannelCategoryRecord {
+  id: string;
+  serverId: string;
+  name: string;
+  position: number;
+  createdAt: string;
+}
+
+export interface ServerRoleRecord {
+  id: string;
+  serverId: string;
+  name: string;
+  color: string;
+  position: number;
+  permissions: ServerPermissionFlag[];
+  isDefault?: boolean;
+  createdAt: string;
+}
+
+export interface ReactionRoleBinding {
+  id: string;
+  serverId: string;
+  channelId: string;
+  messageId: string;
+  emoji: string;
+  roleId: string;
+  createdAt: string;
+}
+
+export interface ServerBoostRecord {
+  id: string;
+  serverId: string;
+  userId: string;
+  boostCount: number;
+  createdAt: string;
+}
+
 export interface ServerRecord {
   id: string;
   name: string;
   iconUrl: string | null;
+  bannerUrl?: string | null;
   iconColor: string;
+  themeAccent?: string;
+  slug?: string | null;
+  welcomeMessage?: string;
   ownerId: string;
   visibility: ServerVisibility;
   status: ServerStatus;
   inviteCode: string;
   memberIds: string[];
+  memberRoles?: Record<string, string[]>;
+  timeoutUntil?: Record<string, string>;
+  bannedIds?: string[];
+  autoModKeywords?: string[];
+  verifiedBadge?: boolean;
+  verificationLevel?: 'none' | 'community' | 'verified';
+  serverDecoration?: string | null;
+  boostCount: number;
+  boostLevel: 0 | 1 | 2 | 3;
   createdAt: string;
 }
 
 export interface ChannelRecord {
   id: string;
   serverId: string;
+  categoryId?: string | null;
+  type: ChannelType;
   name: string;
   description: string;
   permission: ChannelPermission;
+  isTemporary?: boolean;
+  expiresAt?: string | null;
+  position?: number;
   createdAt: string;
 }
 
@@ -103,18 +315,83 @@ export interface MessageReplyRef {
   hasImage: boolean;
 }
 
+export interface MessageAttachment {
+  id: string;
+  url: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'image' | 'audio' | 'file';
+  durationSec?: number;
+}
+
+export interface MessagePollOption {
+  id: string;
+  text: string;
+  voterIds: string[];
+}
+
+export interface MessagePoll {
+  question: string;
+  options: MessagePollOption[];
+  multiSelect: boolean;
+  endsAt: string | null;
+}
+
+export interface MessageReadReceipt {
+  userId: string;
+  readAt: string;
+}
+
+export interface MessageForwardRef {
+  originalMessageId: string;
+  originalAuthorUsername: string;
+  originalTargetLabel: string;
+}
+
 export interface MessageRecord {
   id: string;
-  targetType: 'channel' | 'dm';
+  targetType: 'channel' | 'dm' | 'group_dm';
   targetId: string;
   authorId: string;
   content: string;
   imageUrl: string | null;
+  attachments?: MessageAttachment[];
+  stickerUrl?: string | null;
+  poll?: MessagePoll | null;
+  forwardedFrom?: MessageForwardRef | null;
+  pinned?: boolean;
+  pinnedBy?: string | null;
+  pinnedAt?: string | null;
   replyTo: MessageReplyRef | null;
   reactions: ReactionRecord[];
+  seenBy?: MessageReadReceipt[];
   editedAt: string | null;
   createdAt: string;
   clientNonce?: string;
+}
+
+export interface BookmarkRecord {
+  id: string;
+  userId: string;
+  messageId: string;
+  targetType: 'channel' | 'dm' | 'group_dm';
+  targetId: string;
+  authorUsername: string;
+  snippet: string;
+  createdAt: string;
+}
+
+export interface ScheduledMessageRecord {
+  id: string;
+  authorId: string;
+  targetType: 'channel' | 'dm' | 'group_dm';
+  targetId: string;
+  content: string;
+  imageUrl?: string | null;
+  deliverAt: string;
+  status: 'scheduled' | 'delivered' | 'cancelled';
+  createdAt: string;
 }
 
 export interface FriendshipRecord {
@@ -132,17 +409,188 @@ export interface DmThreadRecord {
   createdAt: string;
 }
 
+export interface GroupDmRecord {
+  id: string;
+  name: string;
+  iconUrl: string | null;
+  ownerId: string;
+  participantIds: string[];
+  lastMessageAt: string;
+  createdAt: string;
+}
+
+export interface CallParticipantState {
+  userId: string;
+  muted: boolean;
+  cameraOn: boolean;
+  screenSharing: boolean;
+  joinedAt: string;
+}
+
+export interface CallHistoryRecord {
+  id: string;
+  scope: 'dm' | 'group_dm' | 'voice_channel';
+  targetId: string;
+  initiatorId: string;
+  mediaMode: 'audio' | 'video';
+  participantIds: string[];
+  status: 'ringing' | 'active' | 'ended' | 'missed' | 'rejected';
+  startedAt: string;
+  endedAt: string | null;
+  durationSeconds: number;
+}
+
+export interface SupportTicketMessage {
+  id: string;
+  authorId: string;
+  authorUsername: string;
+  isStaff: boolean;
+  content: string;
+  attachmentUrl?: string | null;
+  createdAt: string;
+}
+
+export interface SupportTicketRecord {
+  id: string;
+  ticketNumber: string;
+  userId: string;
+  username: string;
+  category: 'Payment' | 'Account' | 'Nitro' | 'Server Boost' | 'Technical' | 'General';
+  priority: 'low' | 'normal' | 'high' | 'urgent';
+  subject: string;
+  status: 'OPEN' | 'PENDING' | 'RESOLVED' | 'CLOSED';
+  messages: SupportTicketMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityEventRecord {
+  id: string;
+  serverId: string | null;
+  title: string;
+  category: 'Tournament' | 'Community' | 'Watch Party' | 'Workshop' | 'Q&A';
+  description: string;
+  startsAt: string;
+  endsAt: string | null;
+  creatorId: string;
+  creatorUsername: string;
+  rsvpUserIds: string[];
+  winnerUserId: string | null;
+  winnerUsername: string | null;
+  badgeAwarded?: string | null;
+  status: 'upcoming' | 'live' | 'completed';
+  createdAt: string;
+}
+
+export interface GiveawayRecord {
+  id: string;
+  serverId: string | null;
+  title: string;
+  prize: string;
+  description: string;
+  endsAt: string;
+  creatorId: string;
+  creatorUsername: string;
+  entrantIds: string[];
+  winnerCount: number;
+  winnerIds: string[];
+  winnerUsernames: string[];
+  drawnAt: string | null;
+  status: 'active' | 'drawn';
+  createdAt: string;
+}
+
+export interface MarketplaceItemRecord {
+  id: string;
+  creatorId: string;
+  creatorUsername: string;
+  category: StoreCategoryId;
+  title: string;
+  description: string;
+  previewUrl: string | null;
+  previewCss: string;
+  priceBdt: number;
+  isFree: boolean;
+  status: 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED';
+  rejectReason?: string;
+  downloads: number;
+  salesCount: number;
+  createdAt: string;
+}
+
+export interface CopyrightComplaintRecord {
+  id: string;
+  itemId: string;
+  itemTitle: string;
+  reporterId: string;
+  reporterUsername: string;
+  reason: string;
+  evidenceUrl?: string;
+  status: 'OPEN' | 'RESOLVED' | 'DISMISSED';
+  createdAt: string;
+}
+
+export interface UserReportRecord {
+  id: string;
+  reporterId: string;
+  reporterUsername: string;
+  targetType: 'user' | 'message' | 'server';
+  targetId: string;
+  targetLabel: string;
+  reason: string;
+  status: 'OPEN' | 'RESOLVED' | 'DISMISSED';
+  resolvedBy?: string;
+  createdAt: string;
+}
+
+export interface LoginHistoryRecord {
+  id: string;
+  userId: string;
+  username: string;
+  method: 'password' | 'firebase' | '2fa';
+  ip: string;
+  userAgent: string;
+  success: boolean;
+  createdAt: string;
+}
+
+export interface UserSessionRecord {
+  id: string;
+  userId: string;
+  ip: string;
+  userAgent: string;
+  createdAt: string;
+  lastActiveAt: string;
+  expiresAt: string;
+}
+
+export interface SecurityLogRecord {
+  id: string;
+  timestamp: string;
+  event: string;
+  severity: 'info' | 'warning' | 'critical';
+  userId?: string;
+  username?: string;
+  ip?: string;
+  details: string;
+}
+
 export interface OwnerServerSummary {
   id: string;
   name: string;
   iconUrl: string | null;
+  bannerUrl?: string | null;
   iconColor: string;
+  slug?: string | null;
   ownerId: string;
   ownerUsername: string;
   visibility: ServerVisibility;
   status: ServerStatus;
   memberCount: number;
   channelCount: number;
+  boostCount: number;
+  boostLevel: number;
+  verifiedBadge?: boolean;
   createdAt: string;
 }
 
@@ -153,7 +601,7 @@ export interface AuditLogRecord {
   actorUsername: string;
   actorRole: PlatformRole;
   action: string;
-  targetType: 'server' | 'channel' | 'user' | 'security' | 'store';
+  targetType: 'server' | 'channel' | 'user' | 'security' | 'store' | 'payment' | 'support' | 'community';
   targetId: string;
   targetLabel: string;
   details: string;
@@ -170,10 +618,13 @@ export interface OwnerStatusInfo {
 
 export interface StoreOverview {
   catalog: PremiumCatalogItem[];
+  products: StoreProductRecord[];
   stripeConfigured: boolean;
+  bkashNumber: string;
   entitlements: PremiumFeatureKey[];
   isVerifiedOwner: boolean;
   purchases: PurchaseRecord[];
+  bkashOrders: BkashPaymentOrder[];
 }
 
 export interface WorkspaceSnapshot {
@@ -181,16 +632,24 @@ export interface WorkspaceSnapshot {
   user: PublicUser;
   servers: ServerRecord[];
   channels: ChannelRecord[];
+  categories: ChannelCategoryRecord[];
+  serverRoles: ServerRoleRecord[];
+  reactionRoles: ReactionRoleBinding[];
   users: PublicUser[];
   friendships: FriendshipRecord[];
   dmThreads: DmThreadRecord[];
+  groupDms: GroupDmRecord[];
+  blockedUserIds: string[];
+  bookmarks: BookmarkRecord[];
+  notificationPrefs: NotificationPrefs;
   unreadCounts: Record<string, number>;
+  voiceOccupancy: Record<string, string[]>;
 }
 
 export type WsServerEvent =
   | { type: 'presence:changed'; userId: string; effectiveStatus: PresenceStatus }
   | { type: 'user:updated'; user: PublicUser }
-  | { type: 'server:created'; server: ServerRecord; channels: ChannelRecord[] }
+  | { type: 'server:created'; server: ServerRecord; channels: ChannelRecord[]; categories?: ChannelCategoryRecord[]; roles?: ServerRoleRecord[] }
   | { type: 'server:updated'; server: ServerRecord }
   | { type: 'server:deleted'; serverId: string }
   | { type: 'server:member_joined'; server: ServerRecord; member: PublicUser }
@@ -198,10 +657,28 @@ export type WsServerEvent =
   | { type: 'channel:created'; channel: ChannelRecord }
   | { type: 'channel:updated'; channel: ChannelRecord }
   | { type: 'channel:deleted'; serverId: string; channelId: string }
+  | { type: 'category:updated'; serverId: string; categories: ChannelCategoryRecord[] }
+  | { type: 'roles:updated'; serverId: string; roles: ServerRoleRecord[] }
   | { type: 'message:created'; message: MessageRecord; serverId?: string }
   | { type: 'message:updated'; message: MessageRecord }
-  | { type: 'message:deleted'; messageId: string; targetType: 'channel' | 'dm'; targetId: string }
+  | { type: 'message:deleted'; messageId: string; targetType: 'channel' | 'dm' | 'group_dm'; targetId: string }
+  | { type: 'typing:update'; targetType: 'channel' | 'dm' | 'group_dm'; targetId: string; userId: string; username: string; isTyping: boolean }
   | { type: 'friend:requested'; friendship: FriendshipRecord; fromUser: PublicUser }
   | { type: 'friend:updated'; friendship: FriendshipRecord; user: PublicUser; dmThread?: DmThreadRecord }
   | { type: 'friend:removed'; friendshipId: string; otherUserId: string }
-  | { type: 'dm:created'; thread: DmThreadRecord; users: PublicUser[] };
+  | { type: 'dm:created'; thread: DmThreadRecord; users: PublicUser[] }
+  | { type: 'group_dm:created'; group: GroupDmRecord; users: PublicUser[] }
+  | { type: 'group_dm:updated'; group: GroupDmRecord; users: PublicUser[] }
+  | { type: 'group_dm:removed'; groupId: string }
+  | { type: 'voice:occupancy'; channelId: string; userIds: string[] }
+  | { type: 'call:invite'; callId: string; scope: 'dm' | 'group_dm' | 'voice_channel'; targetId: string; mediaMode: 'audio' | 'video'; fromUser: PublicUser; participantIds: string[] }
+  | { type: 'call:participant_joined'; callId: string; user: PublicUser }
+  | { type: 'call:participant_left'; callId: string; userId: string }
+  | { type: 'call:rejected'; callId: string; userId: string }
+  | { type: 'call:ended'; callId: string; reason?: string }
+  | { type: 'call:media_state'; callId: string; userId: string; muted: boolean; cameraOn: boolean; screenSharing: boolean }
+  | { type: 'webrtc:offer'; callId: string; fromUserId: string; sdp: unknown }
+  | { type: 'webrtc:answer'; callId: string; fromUserId: string; sdp: unknown }
+  | { type: 'webrtc:ice'; callId: string; fromUserId: string; candidate: unknown }
+  | { type: 'notification:alert'; title: string; body: string; kind: string; linkSpace?: string }
+  | { type: 'xp:level_up'; level: number; xp: number; unlockedAchievements: AchievementRecord[] };

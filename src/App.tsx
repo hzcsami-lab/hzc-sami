@@ -1,30 +1,54 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BadgeCheck,
   Bell,
+  Bot,
+  ChevronDown,
+  ChevronRight,
   Crown,
+  Flag,
   Hash,
+  History,
   KeyRound,
+  LifeBuoy,
   Loader2,
   Lock,
   LogOut,
+  Menu,
+  Mic,
+  MoreHorizontal,
+  PhoneOff,
   Plus,
+  Rocket,
+  Search,
   Settings,
   Shield,
+  SlidersHorizontal,
   Sparkles,
+  Trophy,
   UserPlus,
   Users,
+  Volume2,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
-import { Avatar } from './components/Avatar';
+import { Avatar, NameText } from './components/Avatar';
+import { CallOverlay, type ActiveCallSession } from './components/CallOverlay';
 import { ChannelModal } from './components/ChannelModal';
-import { ChatViewport } from './components/ChatViewport';
+import { ChatViewport, type ForwardDestination } from './components/ChatViewport';
+import { CommunityHub } from './components/CommunityHub';
 import { FriendsView } from './components/FriendsView';
+import { GroupDmModal } from './components/GroupDmModal';
+import { NexoraAiDrawer } from './components/NexoraAiDrawer';
 import { OwnerDashboard } from './components/OwnerDashboard';
 import { PremiumStore } from './components/PremiumStore';
 import { ProfileSettingsModal } from './components/ProfileSettingsModal';
 import { ServerModal } from './components/ServerModal';
+import { ServerStudioModal } from './components/ServerStudioModal';
+import { SupportCenter } from './components/SupportCenter';
 import { UserPopover } from './components/UserPopover';
+import { WalletView } from './components/WalletView';
 import {
   api,
   ApiError,
@@ -39,12 +63,18 @@ import {
   waitForRestoredFirebaseToken,
 } from './lib/firebaseAuth';
 import type {
+  BookmarkRecord,
+  ChannelCategoryRecord,
   ChannelRecord,
   DmThreadRecord,
   FriendshipRecord,
+  GroupDmRecord,
   MessageRecord,
+  NotificationPrefs,
   PublicUser,
+  ReactionRoleBinding,
   ServerRecord,
+  ServerRoleRecord,
   StoreSku,
   WsServerEvent,
 } from './types';
@@ -56,9 +86,23 @@ interface ToastAlert {
   onClick?: () => void;
 }
 
+interface NotificationAlertItem {
+  id: string;
+  title: string;
+  body: string;
+  kind: string;
+  createdAt: string;
+  read: boolean;
+  linkSpace?: string;
+}
+
+type WorkspaceSpace = 'home' | 'hub' | 'store' | 'wallet' | 'support' | 'owner' | string;
+
 function playNotificationChime(): void {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
@@ -83,15 +127,31 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
   const [servers, setServers] = useState<ServerRecord[]>([]);
   const [channels, setChannels] = useState<ChannelRecord[]>([]);
+  const [categories, setCategories] = useState<ChannelCategoryRecord[]>([]);
+  const [serverRoles, setServerRoles] = useState<ServerRoleRecord[]>([]);
+  const [reactionRoles, setReactionRoles] = useState<ReactionRoleBinding[]>([]);
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [friendships, setFriendships] = useState<FriendshipRecord[]>([]);
   const [dmThreads, setDmThreads] = useState<DmThreadRecord[]>([]);
+  const [groupDms, setGroupDms] = useState<GroupDmRecord[]>([]);
+  const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
+  const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>({
+    dnd: false,
+    soundEnabled: true,
+    mutedTargetIds: [],
+  });
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
+  const [voiceOccupancy, setVoiceOccupancy] = useState<Record<string, string[]>>({});
+  const [typingByTarget, setTypingByTarget] = useState<
+    Record<string, Record<string, { username: string; expiresAt: number }>>
+  >({});
 
   // Navigation State
-  const [activeSpace, setActiveSpace] = useState<'home' | 'owner' | 'store' | string>('home');
+  const [activeSpace, setActiveSpace] = useState<WorkspaceSpace>('home');
   const [activeHomeTarget, setActiveHomeTarget] = useState<'friends' | string>('friends');
   const [activeChannelByServer, setActiveChannelByServer] = useState<Record<string, string>>({});
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [storeHighlightSku, setStoreHighlightSku] = useState<StoreSku | null>(null);
   const [pendingCheckoutSessionId, setPendingCheckoutSessionId] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -106,26 +166,63 @@ export default function App() {
     {}
   );
 
+  // Voice & WebRTC Calls
+  const [joinedVoiceChannelId, setJoinedVoiceChannelId] = useState<string | null>(null);
+  const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
+  const [incomingInvite, setIncomingInvite] = useState<
+    Extract<WsServerEvent, { type: 'call:invite' }> | null
+  >(null);
+  const [showCallHistory, setShowCallHistory] = useState(false);
+
   // UI Drawers & Modals
   const [showMemberList, setShowMemberList] = useState(true);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileMembersOpen, setMobileMembersOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [globalSearchQuery, setGlobalSearchQuery] = useState('');
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationAlerts, setNotificationAlerts] = useState<NotificationAlertItem[]>([]);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+
   const [serverModal, setServerModal] = useState<{
     mode: 'create_or_join' | 'settings';
     server?: ServerRecord | null;
   } | null>(null);
+  const [studioServer, setStudioServer] = useState<ServerRecord | null>(null);
   const [channelModal, setChannelModal] = useState<{
     serverId: string;
     channel?: ChannelRecord | null;
   } | null>(null);
+  const [groupDmModal, setGroupDmModal] = useState<{
+    mode: 'create' | 'manage';
+    group?: GroupDmRecord | null;
+  } | null>(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [inspectedUser, setInspectedUser] = useState<PublicUser | null>(null);
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [reportTargetMsg, setReportTargetMsg] = useState<MessageRecord | null>(null);
+  const [reportReason, setReportReason] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
   const [toasts, setToasts] = useState<ToastAlert[]>([]);
 
+  const wsRef = useRef<WebSocket | null>(null);
+  const signalingHandlerRef = useRef<((event: WsServerEvent) => void) | null>(null);
   const activeTargetIdRef = useRef<string | null>(null);
   const currentUserRef = useRef<PublicUser | null>(null);
+  const notifPrefsRef = useRef<NotificationPrefs>(notificationPrefs);
+  const blockedIdsRef = useRef<string[]>(blockedUserIds);
+  const activeCallRef = useRef<ActiveCallSession | null>(activeCall);
+
   currentUserRef.current = currentUser;
+  notifPrefsRef.current = notificationPrefs;
+  blockedIdsRef.current = blockedUserIds;
+  activeCallRef.current = activeCall;
+
+  const sendWs = useCallback((payload: Record<string, unknown>) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify(payload));
+    }
+  }, []);
 
   const usersMap = useMemo(() => {
     const map = new Map<string, PublicUser>();
@@ -162,11 +259,10 @@ export default function App() {
     []
   );
 
+  const nonChatSpaces = new Set(['home', 'hub', 'store', 'wallet', 'support', 'owner']);
+
   const activeServer = useMemo(
-    () =>
-      activeSpace === 'home' || activeSpace === 'owner' || activeSpace === 'store'
-        ? undefined
-        : servers.find((s) => s.id === activeSpace),
+    () => (nonChatSpaces.has(activeSpace) ? undefined : servers.find((s) => s.id === activeSpace)),
     [activeSpace, servers]
   );
 
@@ -175,11 +271,24 @@ export default function App() {
     [activeServer, channels]
   );
 
+  const activeServerCategories = useMemo(
+    () =>
+      activeServer
+        ? categories
+            .filter((c) => c.serverId === activeServer.id)
+            .sort((a, b) => a.position - b.position)
+        : [],
+    [activeServer, categories]
+  );
+
   const activeChannel = useMemo(() => {
     if (!activeServer) return undefined;
+    const textChannels = activeServerChannels.filter((c) => c.type !== 'voice');
     const savedId = activeChannelByServer[activeServer.id];
     return (
-      activeServerChannels.find((c) => c.id === savedId) || activeServerChannels[0]
+      textChannels.find((c) => c.id === savedId) ||
+      textChannels[0] ||
+      activeServerChannels[0]
     );
   }, [activeServer, activeServerChannels, activeChannelByServer]);
 
@@ -188,36 +297,82 @@ export default function App() {
     return dmThreads.find((d) => d.id === activeHomeTarget);
   }, [activeSpace, activeHomeTarget, dmThreads]);
 
+  const activeGroupDm = useMemo(() => {
+    if (activeSpace !== 'home' || activeHomeTarget === 'friends') return undefined;
+    return groupDms.find((g) => g.id === activeHomeTarget);
+  }, [activeSpace, activeHomeTarget, groupDms]);
+
   const currentChatTarget = useMemo(() => {
     if (activeSpace === 'home' && activeDmThread) {
       return { type: 'dm' as const, id: activeDmThread.id };
     }
-    if (
-      activeSpace !== 'home' &&
-      activeSpace !== 'owner' &&
-      activeSpace !== 'store' &&
-      activeChannel
-    ) {
+    if (activeSpace === 'home' && activeGroupDm) {
+      return { type: 'group_dm' as const, id: activeGroupDm.id };
+    }
+    if (!nonChatSpaces.has(activeSpace) && activeChannel && activeChannel.type !== 'voice') {
       return { type: 'channel' as const, id: activeChannel.id };
     }
     return null;
-  }, [activeSpace, activeDmThread, activeChannel]);
+  }, [activeSpace, activeDmThread, activeGroupDm, activeChannel]);
 
   useEffect(() => {
     activeTargetIdRef.current = currentChatTarget?.id || null;
   }, [currentChatTarget]);
 
-  const pushToast = useCallback(
-    (title: string, body: string, onClick?: () => void) => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-2), { id, title, body, onClick }]);
-      if (soundEnabled) playNotificationChime();
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4500);
-    },
-    [soundEnabled]
-  );
+  // Global Cmd+K / Ctrl+K shortcut for Global Search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setGlobalSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Periodic typing indicator cleanup
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setTypingByTarget((prev) => {
+        let changed = false;
+        const next: typeof prev = {};
+        for (const [tid, usersObj] of Object.entries(prev)) {
+          const kept: Record<string, { username: string; expiresAt: number }> = {};
+          for (const [uid, entry] of Object.entries(usersObj)) {
+            if (entry.expiresAt > now) {
+              kept[uid] = entry;
+            } else {
+              changed = true;
+            }
+          }
+          if (Object.keys(kept).length > 0) next[tid] = kept;
+        }
+        return changed ? next : prev;
+      });
+    }, 2000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Periodic voice channel heartbeat for real verified server-side voice minutes + XP
+  useEffect(() => {
+    if (!joinedVoiceChannelId) return;
+    const timer = window.setInterval(() => {
+      sendWs({ type: 'voice:heartbeat', channelId: joinedVoiceChannelId });
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [joinedVoiceChannelId, sendWs]);
+
+  const pushToast = useCallback((title: string, body: string, onClick?: () => void) => {
+    const prefs = notifPrefsRef.current;
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-2), { id, title, body, onClick }]);
+    if (!prefs.dnd && prefs.soundEnabled) playNotificationChime();
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
 
   const loadWorkspace = useCallback(async () => {
     setBootError(null);
@@ -247,10 +402,19 @@ export default function App() {
       currentUserRef.current = data.user;
       setServers(data.servers);
       setChannels(data.channels);
+      setCategories(data.categories || []);
+      setServerRoles(data.serverRoles || []);
+      setReactionRoles(data.reactionRoles || []);
       setUsers(data.users);
       setFriendships(data.friendships);
       setDmThreads(data.dmThreads);
-      setUnreadCounts(data.unreadCounts);
+      setGroupDms(data.groupDms || []);
+      setBlockedUserIds(data.blockedUserIds || []);
+      setBookmarks(data.bookmarks || []);
+      if (data.notificationPrefs) setNotificationPrefs(data.notificationPrefs);
+      setUnreadCounts(data.unreadCounts || {});
+      setVoiceOccupancy(data.voiceOccupancy || {});
+
       if (pendingCheckoutSessionId) {
         setActiveSpace('store');
       } else {
@@ -285,35 +449,39 @@ export default function App() {
     }
   }, []);
 
-  const loadMessagesForTarget = useCallback(async (type: 'channel' | 'dm', id: string) => {
-    setLoadingMessagesFor(id);
-    setMessagesErrorByTarget((prev) => ({ ...prev, [id]: null }));
-    setUnreadCounts((prev) => {
-      if (!prev[id]) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-
-    try {
-      const res = await api.getMessages(type, id);
-      setMessagesByTarget((prev) => {
-        const existingPending = (prev[id] || []).filter(
-          (m) => m.id.startsWith('temp_') && !res.messages.some((srv) => srv.clientNonce && srv.clientNonce === m.clientNonce)
-        );
-        return { ...prev, [id]: [...res.messages, ...existingPending] };
+  const loadMessagesForTarget = useCallback(
+    async (type: 'channel' | 'dm' | 'group_dm', id: string) => {
+      setLoadingMessagesFor(id);
+      setMessagesErrorByTarget((prev) => ({ ...prev, [id]: null }));
+      setUnreadCounts((prev) => {
+        if (!prev[id]) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
       });
-    } catch (err) {
-      setMessagesErrorByTarget((prev) => ({
-        ...prev,
-        [id]: err instanceof Error ? err.message : 'Unable to load messages.',
-      }));
-    } finally {
-      setLoadingMessagesFor((prev) => (prev === id ? null : prev));
-    }
-  }, []);
 
-  // Load messages when active conversation changes (keyed strictly by user ID & target)
+      try {
+        const res = await api.getMessages(type, id);
+        setMessagesByTarget((prev) => {
+          const existingPending = (prev[id] || []).filter(
+            (m) =>
+              m.id.startsWith('temp_') &&
+              !res.messages.some((srv) => srv.clientNonce && srv.clientNonce === m.clientNonce)
+          );
+          return { ...prev, [id]: [...res.messages, ...existingPending] };
+        });
+      } catch (err) {
+        setMessagesErrorByTarget((prev) => ({
+          ...prev,
+          [id]: err instanceof Error ? err.message : 'Unable to load messages.',
+        }));
+      } finally {
+        setLoadingMessagesFor((prev) => (prev === id ? null : prev));
+      }
+    },
+    []
+  );
+
   const currentUserId = currentUser?.id;
   const targetType = currentChatTarget?.type;
   const targetId = currentChatTarget?.id;
@@ -323,7 +491,7 @@ export default function App() {
     void loadMessagesForTarget(targetType, targetId);
   }, [currentUserId, targetType, targetId, loadMessagesForTarget]);
 
-  // WebSocket live connection (uses in-memory Bearer token or persistent HttpOnly cookie)
+  // WebSocket live connection
   useEffect(() => {
     if (!currentUserId) return;
     const token = getStoredToken();
@@ -337,6 +505,7 @@ export default function App() {
     function connect() {
       if (disposed) return;
       ws = new WebSocket(resolveWsUrl(wsPath));
+      wsRef.current = ws;
 
       ws.onopen = () => {
         pingTimer = window.setInterval(() => {
@@ -356,6 +525,7 @@ export default function App() {
       };
 
       ws.onclose = () => {
+        if (wsRef.current === ws) wsRef.current = null;
         if (pingTimer) clearInterval(pingTimer);
         if (!disposed) {
           reconnectTimer = window.setTimeout(connect, 2200);
@@ -398,6 +568,18 @@ export default function App() {
             const existingIds = new Set(prev.map((c) => c.id));
             return [...prev, ...event.channels.filter((c) => !existingIds.has(c.id))];
           });
+          if (event.categories?.length) {
+            setCategories((prev) => {
+              const ids = new Set(prev.map((c) => c.id));
+              return [...prev, ...event.categories!.filter((c) => !ids.has(c.id))];
+            });
+          }
+          if (event.roles?.length) {
+            setServerRoles((prev) => {
+              const ids = new Set(prev.map((r) => r.id));
+              return [...prev, ...event.roles!.filter((r) => !ids.has(r.id))];
+            });
+          }
           break;
         }
         case 'server:updated': {
@@ -407,6 +589,8 @@ export default function App() {
         case 'server:deleted': {
           setServers((prev) => prev.filter((s) => s.id !== event.serverId));
           setChannels((prev) => prev.filter((c) => c.serverId !== event.serverId));
+          setCategories((prev) => prev.filter((c) => c.serverId !== event.serverId));
+          setServerRoles((prev) => prev.filter((r) => r.serverId !== event.serverId));
           setActiveSpace((curr) => (curr === event.serverId ? 'home' : curr));
           break;
         }
@@ -441,8 +625,49 @@ export default function App() {
           setChannels((prev) => prev.filter((c) => c.id !== event.channelId));
           break;
         }
+        case 'category:updated': {
+          setCategories((prev) => [
+            ...prev.filter((c) => c.serverId !== event.serverId),
+            ...event.categories,
+          ]);
+          break;
+        }
+        case 'roles:updated': {
+          setServerRoles((prev) => [
+            ...prev.filter((r) => r.serverId !== event.serverId),
+            ...event.roles,
+          ]);
+          break;
+        }
+        case 'typing:update': {
+          if (currentUserRef.current && event.userId === currentUserRef.current.id) break;
+          if (blockedIdsRef.current.includes(event.userId)) break;
+          setTypingByTarget((prev) => {
+            const targetMap = { ...(prev[event.targetId] || {}) };
+            if (event.isTyping) {
+              targetMap[event.userId] = {
+                username: event.username,
+                expiresAt: Date.now() + 4500,
+              };
+            } else {
+              delete targetMap[event.userId];
+            }
+            return { ...prev, [event.targetId]: targetMap };
+          });
+          break;
+        }
         case 'message:created': {
           const msg = event.message;
+          if (blockedIdsRef.current.includes(msg.authorId)) break;
+
+          // Clear sender typing state immediately
+          setTypingByTarget((prev) => {
+            if (!prev[msg.targetId]?.[msg.authorId]) return prev;
+            const copy = { ...prev[msg.targetId] };
+            delete copy[msg.authorId];
+            return { ...prev, [msg.targetId]: copy };
+          });
+
           setMessagesByTarget((prev) => ({
             ...prev,
             [msg.targetId]: upsertMessage(prev[msg.targetId] || [], msg),
@@ -452,6 +677,12 @@ export default function App() {
             setDmThreads((prev) =>
               prev.map((t) =>
                 t.id === msg.targetId ? { ...t, lastMessageAt: msg.createdAt } : t
+              )
+            );
+          } else if (msg.targetType === 'group_dm') {
+            setGroupDms((prev) =>
+              prev.map((g) =>
+                g.id === msg.targetId ? { ...g, lastMessageAt: msg.createdAt } : g
               )
             );
           }
@@ -464,23 +695,37 @@ export default function App() {
                 ...prev,
                 [msg.targetId]: (prev[msg.targetId] || 0) + 1,
               }));
-              const sender = usersMapRef.current.get(msg.authorId)?.username || 'New message';
-              pushToast(
-                sender,
-                msg.content || 'Sent an image',
-                () => {
+
+              const prefs = notifPrefsRef.current;
+              if (!prefs.dnd && !prefs.mutedTargetIds.includes(msg.targetId)) {
+                const sender = usersMapRef.current.get(msg.authorId)?.username || 'New message';
+                const preview = msg.content || (msg.poll ? `Poll: ${msg.poll.question}` : 'Sent an attachment');
+                setNotificationAlerts((prev) => [
+                  {
+                    id: `al_${msg.id}`,
+                    title: sender,
+                    body: preview,
+                    kind: 'message',
+                    createdAt: msg.createdAt,
+                    read: false,
+                    linkSpace:
+                      msg.targetType === 'channel' && event.serverId ? event.serverId : 'home',
+                  },
+                  ...prev.slice(0, 49),
+                ]);
+                pushToast(sender, preview, () => {
                   if (msg.targetType === 'channel' && event.serverId) {
                     setActiveSpace(event.serverId);
                     setActiveChannelByServer((prev) => ({
                       ...prev,
                       [event.serverId!]: msg.targetId,
                     }));
-                  } else if (msg.targetType === 'dm') {
+                  } else {
                     setActiveSpace('home');
                     setActiveHomeTarget(msg.targetId);
                   }
-                }
-              );
+                });
+              }
             }
           }
           break;
@@ -558,6 +803,105 @@ export default function App() {
           });
           break;
         }
+        case 'group_dm:created': {
+          setGroupDms((prev) =>
+            prev.some((g) => g.id === event.group.id) ? prev : [...prev, event.group]
+          );
+          setUsers((prev) => {
+            const ids = new Set(prev.map((u) => u.id));
+            return [...prev, ...event.users.filter((u) => !ids.has(u.id))];
+          });
+          break;
+        }
+        case 'group_dm:updated': {
+          setGroupDms((prev) => {
+            const exists = prev.some((g) => g.id === event.group.id);
+            return exists
+              ? prev.map((g) => (g.id === event.group.id ? event.group : g))
+              : [...prev, event.group];
+          });
+          setUsers((prev) => {
+            const ids = new Set(prev.map((u) => u.id));
+            return [...prev, ...event.users.filter((u) => !ids.has(u.id))];
+          });
+          break;
+        }
+        case 'group_dm:removed': {
+          setGroupDms((prev) => prev.filter((g) => g.id !== event.groupId));
+          setActiveHomeTarget((curr) => (curr === event.groupId ? 'friends' : curr));
+          break;
+        }
+        case 'voice:occupancy': {
+          setVoiceOccupancy((prev) => ({
+            ...prev,
+            [event.channelId]: event.userIds,
+          }));
+          break;
+        }
+        case 'call:invite': {
+          if (blockedIdsRef.current.includes(event.fromUser.id) || notifPrefsRef.current.dnd) {
+            break;
+          }
+          setIncomingInvite(event);
+          if (notifPrefsRef.current.soundEnabled) playNotificationChime();
+          break;
+        }
+        case 'call:ended':
+        case 'call:rejected': {
+          setIncomingInvite((curr) => (curr?.callId === event.callId ? null : curr));
+          signalingHandlerRef.current?.(event);
+          break;
+        }
+        case 'call:participant_joined':
+        case 'call:participant_left':
+        case 'call:media_state':
+        case 'webrtc:offer':
+        case 'webrtc:answer':
+        case 'webrtc:ice': {
+          signalingHandlerRef.current?.(event);
+          break;
+        }
+        case 'notification:alert': {
+          setNotificationAlerts((prev) => [
+            {
+              id: `sys_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              title: event.title,
+              body: event.body,
+              kind: event.kind,
+              createdAt: new Date().toISOString(),
+              read: false,
+              linkSpace: event.linkSpace,
+            },
+            ...prev.slice(0, 49),
+          ]);
+          if (!notifPrefsRef.current.dnd) {
+            pushToast(event.title, event.body, () => {
+              if (event.linkSpace) setActiveSpace(event.linkSpace);
+            });
+          }
+          break;
+        }
+        case 'xp:level_up': {
+          setCurrentUser((prev) => {
+            if (!prev) return prev;
+            const existingIds = new Set(prev.achievements.map((a) => a.id));
+            const newBadges = event.unlockedAchievements.filter((a) => !existingIds.has(a.id));
+            return {
+              ...prev,
+              level: event.level,
+              xp: event.xp,
+              achievements: [...prev.achievements, ...newBadges],
+            };
+          });
+          pushToast(
+            `Level ${event.level} Reached!`,
+            event.unlockedAchievements.length > 0
+              ? `Unlocked: ${event.unlockedAchievements.map((a) => a.title).join(', ')}`
+              : `Total XP: ${event.xp}`,
+            () => setActiveSpace('hub')
+          );
+          break;
+        }
       }
     }
 
@@ -571,18 +915,33 @@ export default function App() {
   }, [currentUserId, pushToast, upsertMessage]);
 
   async function handleLogout() {
+    if (joinedVoiceChannelId) {
+      sendWs({ type: 'voice:leave', channelId: joinedVoiceChannelId });
+      setJoinedVoiceChannelId(null);
+    }
+    if (activeCall) {
+      sendWs({ type: 'call:leave', callId: activeCall.callId });
+      setActiveCall(null);
+    }
     await Promise.allSettled([api.logout(), logoutFirebaseIfActive()]);
     setStoredToken(null);
     setBootError(null);
     setCurrentUser(null);
     setServers([]);
     setChannels([]);
+    setCategories([]);
+    setServerRoles([]);
+    setReactionRoles([]);
     setUsers([]);
     setFriendships([]);
     setDmThreads([]);
+    setGroupDms([]);
+    setBlockedUserIds([]);
+    setBookmarks([]);
     setMessagesByTarget({});
     setMessagesErrorByTarget({});
     setUnreadCounts({});
+    setVoiceOccupancy({});
     setActiveSpace('home');
     setActiveHomeTarget('friends');
     setProfileModalOpen(false);
@@ -604,6 +963,179 @@ export default function App() {
     setActiveHomeTarget(threadId);
     setMobileNavOpen(false);
   }
+
+  function startCall(
+    scope: 'dm' | 'group_dm' | 'voice_channel',
+    targetId: string,
+    title: string,
+    mediaMode: 'audio' | 'video'
+  ) {
+    if (activeCallRef.current) {
+      sendWs({ type: 'call:leave', callId: activeCallRef.current.callId });
+    }
+    const callId =
+      scope === 'voice_channel'
+        ? `vc_${targetId}`
+        : `call_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+    if (scope === 'voice_channel') {
+      sendWs({ type: 'voice:join', channelId: targetId });
+      setJoinedVoiceChannelId(targetId);
+      sendWs({
+        type: 'call:join',
+        callId,
+        scope: 'voice_channel',
+        targetId,
+        mediaMode,
+      });
+    } else {
+      sendWs({
+        type: 'call:invite',
+        callId,
+        scope,
+        targetId,
+        mediaMode,
+      });
+    }
+
+    void api.startCallLog({ callId, scope, targetId, mediaMode }).catch(() => {});
+    setActiveCall({
+      callId,
+      scope,
+      targetId,
+      title,
+      mediaMode,
+      isCaller: true,
+    });
+  }
+
+  function leaveVoiceChannel() {
+    if (!joinedVoiceChannelId) return;
+    sendWs({ type: 'voice:leave', channelId: joinedVoiceChannelId });
+    if (activeCall?.scope === 'voice_channel' && activeCall.targetId === joinedVoiceChannelId) {
+      sendWs({ type: 'call:leave', callId: activeCall.callId });
+      setActiveCall(null);
+    }
+    setJoinedVoiceChannelId(null);
+  }
+
+  async function handleToggleBookmark(messageId: string) {
+    const exists = bookmarks.some((b) => b.messageId === messageId);
+    if (exists) {
+      await api.removeBookmark(messageId);
+      setBookmarks((prev) => prev.filter((b) => b.messageId !== messageId));
+    } else {
+      const res = await api.addBookmark(messageId);
+      setBookmarks((prev) => [res.bookmark, ...prev.filter((b) => b.messageId !== messageId)]);
+    }
+  }
+
+  async function handleToggleMuteTarget(tId: string) {
+    const res = await api.updateNotificationPrefs({ toggleMuteTargetId: tId });
+    setNotificationPrefs(res.notificationPrefs);
+  }
+
+  async function handleToggleDnd() {
+    const res = await api.updateNotificationPrefs({ dnd: !notificationPrefs.dnd });
+    setNotificationPrefs(res.notificationPrefs);
+  }
+
+  async function handleToggleSound(enabled: boolean) {
+    const res = await api.updateNotificationPrefs({ soundEnabled: enabled });
+    setNotificationPrefs(res.notificationPrefs);
+  }
+
+  async function handleBlockToggle(targetUserId: string, block: boolean) {
+    const res = block
+      ? await api.blockUser(targetUserId)
+      : await api.unblockUser(targetUserId);
+    setBlockedUserIds(res.blockedUserIds);
+  }
+
+  async function handleSubmitMessageReport() {
+    if (!reportTargetMsg || !reportReason.trim()) return;
+    setReportBusy(true);
+    try {
+      await api.submitReport({
+        targetType: 'message',
+        targetId: reportTargetMsg.id,
+        targetLabel: reportTargetMsg.content.slice(0, 60) || 'Attachment message',
+        reason: reportReason.trim(),
+      });
+      setReportTargetMsg(null);
+      setReportReason('');
+      pushToast('Report Submitted', 'Staff will review this message report.');
+    } finally {
+      setReportBusy(false);
+    }
+  }
+
+  const forwardDestinations: ForwardDestination[] = useMemo(() => {
+    const list: ForwardDestination[] = [];
+    for (const s of servers) {
+      for (const c of channels) {
+        if (c.serverId === s.id && c.type !== 'voice') {
+          list.push({
+            targetType: 'channel',
+            targetId: c.id,
+            label: `${s.name} · #${c.name}`,
+          });
+        }
+      }
+    }
+    for (const t of dmThreads) {
+      const peerId = t.participantIds.find((id) => id !== currentUser?.id);
+      const peer = peerId ? usersMap.get(peerId) : undefined;
+      if (peer) {
+        list.push({
+          targetType: 'dm',
+          targetId: t.id,
+          label: `DM · @${peer.username}`,
+        });
+      }
+    }
+    for (const g of groupDms) {
+      list.push({
+        targetType: 'group_dm',
+        targetId: g.id,
+        label: `Group · ${g.name}`,
+      });
+    }
+    return list;
+  }, [servers, channels, dmThreads, groupDms, usersMap, currentUser?.id]);
+
+  // Global search results across servers, channels, users/DMs, and loaded messages
+  const globalSearchResults = useMemo(() => {
+    const q = globalSearchQuery.trim().toLowerCase();
+    if (!q) return { servers: [], channels: [], users: [], messages: [] };
+    const matchedServers = servers.filter((s) => s.name.toLowerCase().includes(q)).slice(0, 5);
+    const matchedChannels = channels
+      .filter((c) => c.name.toLowerCase().includes(q))
+      .slice(0, 8)
+      .map((c) => ({
+        channel: c,
+        server: servers.find((s) => s.id === c.serverId),
+      }));
+    const matchedUsers = users
+      .filter((u) => u.id !== currentUser?.id && u.username.toLowerCase().includes(q))
+      .slice(0, 6);
+    const matchedMessages: MessageRecord[] = [];
+    for (const list of Object.values(messagesByTarget)) {
+      for (const m of list) {
+        if (m.content.toLowerCase().includes(q)) {
+          matchedMessages.push(m);
+          if (matchedMessages.length >= 10) break;
+        }
+      }
+      if (matchedMessages.length >= 10) break;
+    }
+    return {
+      servers: matchedServers,
+      channels: matchedChannels,
+      users: matchedUsers,
+      messages: matchedMessages,
+    };
+  }, [globalSearchQuery, servers, channels, users, currentUser?.id, messagesByTarget]);
 
   if (booting) {
     return (
@@ -656,8 +1188,11 @@ export default function App() {
     (f) => f.status === 'pending' && f.recipientId === currentUser.id
   ).length;
 
-  const totalDmUnread = dmThreads.reduce((sum, t) => sum + (unreadCounts[t.id] || 0), 0);
+  const totalDmUnread =
+    dmThreads.reduce((sum, t) => sum + (unreadCounts[t.id] || 0), 0) +
+    groupDms.reduce((sum, g) => sum + (unreadCounts[g.id] || 0), 0);
   const homeBadge = totalDmUnread + pendingIncomingCount;
+  const unreadAlertsCount = notificationAlerts.filter((a) => !a.read).length;
 
   const serverMembers = activeServer
     ? activeServer.memberIds
@@ -674,6 +1209,9 @@ export default function App() {
   const sortedDmThreads = [...dmThreads].sort((a, b) =>
     b.lastMessageAt.localeCompare(a.lastMessageAt)
   );
+  const sortedGroupDms = [...groupDms].sort((a, b) =>
+    b.lastMessageAt.localeCompare(a.lastMessageAt)
+  );
 
   const dmPeer = activeDmThread
     ? usersMap.get(
@@ -681,12 +1219,125 @@ export default function App() {
       )
     : undefined;
 
+  const currentTypingUsernames = currentChatTarget
+    ? Object.values(typingByTarget[currentChatTarget.id] || {}).map((t) => t.username)
+    : [];
+
+  const joinedVoiceChannel = joinedVoiceChannelId
+    ? channels.find((c) => c.id === joinedVoiceChannelId)
+    : undefined;
+
+  // Group channels by categories for activeServer
+  const uncategorizedChannels = activeServerChannels.filter(
+    (c) => !c.categoryId || !activeServerCategories.some((cat) => cat.id === c.categoryId)
+  );
+
+  const renderChannelRow = (chn: ChannelRecord) => {
+    const isVoice = chn.type === 'voice';
+    const isSelected = isVoice ? joinedVoiceChannelId === chn.id : activeChannel?.id === chn.id;
+    const unread = unreadCounts[chn.id] || 0;
+    const voiceMembers = isVoice ? voiceOccupancy[chn.id] || [] : [];
+
+    return (
+      <div key={chn.id} className="space-y-1">
+        <div
+          className={`group flex items-center justify-between rounded-xl px-2.5 py-2 transition-colors ${
+            isSelected
+              ? isVoice
+                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
+                : 'bg-[#262830] text-white'
+              : unread > 0
+              ? 'text-white font-semibold hover:bg-white/[0.04]'
+              : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (!activeServer) return;
+              if (isVoice) {
+                if (joinedVoiceChannelId === chn.id) {
+                  setActiveCall({
+                    callId: `vc_${chn.id}`,
+                    scope: 'voice_channel',
+                    targetId: chn.id,
+                    title: `${activeServer.name} · ${chn.name}`,
+                    mediaMode: 'audio',
+                    isCaller: true,
+                  });
+                } else {
+                  startCall('voice_channel', chn.id, `${activeServer.name} · ${chn.name}`, 'audio');
+                }
+                setMobileNavOpen(false);
+              } else {
+                handleSelectChannel(activeServer.id, chn.id);
+              }
+            }}
+            className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+          >
+            {isVoice ? (
+              <Volume2
+                className={`w-4 h-4 shrink-0 ${
+                  joinedVoiceChannelId === chn.id ? 'text-emerald-400' : 'text-cyan-400/80'
+                }`}
+              />
+            ) : chn.permission === 'owner_only' ? (
+              <Lock className="w-4 h-4 text-[#6D5DF6] shrink-0" />
+            ) : (
+              <Hash className="w-4 h-4 text-zinc-500 shrink-0" />
+            )}
+            <span className="text-sm truncate">{chn.name}</span>
+            {chn.isTemporary && (
+              <span className="text-[9px] px-1 py-0.5 rounded bg-amber-500/15 text-amber-300 shrink-0">
+                TEMP
+              </span>
+            )}
+          </button>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {unread > 0 && !isVoice && (
+              <span className="px-1.5 py-0.5 rounded-full bg-[#6D5DF6] text-white text-[10px] font-mono-tabular">
+                {unread}
+              </span>
+            )}
+            {activeServer && activeServer.ownerId === currentUser.id && (
+              <button
+                type="button"
+                onClick={() => setChannelModal({ serverId: activeServer.id, channel: chn })}
+                title="Channel Settings"
+                className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Connected voice room participants */}
+        {isVoice && voiceMembers.length > 0 && (
+          <div className="pl-6 pr-2 space-y-1">
+            {voiceMembers.map((uid) => {
+              const member = usersMap.get(uid);
+              if (!member) return null;
+              return (
+                <div key={uid} className="flex items-center gap-2 py-0.5 text-xs text-zinc-300">
+                  <Avatar src={member.avatarUrl} username={member.username} size="xs" />
+                  <span className="truncate">{member.username}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   // Navigation Column Content (reused across desktop & mobile slide-over drawer)
   const navigationColumns = (
     <div className="flex h-full shrink-0">
-      {/* Column 1: Server Rail (72px) */}
+      {/* Column 1: Server & Space Rail (72px) */}
       <nav
-        aria-label="Servers"
+        aria-label="Servers and Spaces"
         className="w-[72px] h-full bg-[#111214] border-r border-white/[0.06] flex flex-col items-center py-3 gap-2.5 overflow-y-auto shrink-0"
       >
         {/* Home / Direct Messages */}
@@ -727,10 +1378,7 @@ export default function App() {
         {servers.map((srv) => {
           const isActive = activeSpace === srv.id;
           const srvChannels = channels.filter((c) => c.serverId === srv.id);
-          const srvUnread = srvChannels.reduce(
-            (sum, c) => sum + (unreadCounts[c.id] || 0),
-            0
-          );
+          const srvUnread = srvChannels.reduce((sum, c) => sum + (unreadCounts[c.id] || 0), 0);
 
           return (
             <div key={srv.id} className="relative group flex items-center justify-center w-full">
@@ -781,316 +1429,567 @@ export default function App() {
           <Plus className="w-5 h-5" />
         </button>
 
-        {/* Premium Store & Owner Dashboard Rail Buttons */}
-        <div className="mt-auto pt-2 border-t border-white/10 w-full flex flex-col items-center gap-2.5">
-          <div className="relative flex items-center justify-center w-full">
-            {activeSpace === 'store' && (
-              <span className="absolute left-0 w-1 h-8 rounded-r-full bg-white" />
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setStoreHighlightSku(null);
-                setActiveSpace('store');
-                setMobileNavOpen(false);
-              }}
-              title="NEXORA Premium Store"
-              aria-label="NEXORA Premium Store"
-              className={`w-12 h-12 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-                activeSpace === 'store'
-                  ? 'rounded-xl bg-gradient-to-br from-[#6D5DF6] to-[#3B82F6] border-transparent text-white'
-                  : 'rounded-3xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-[#A59BFF] hover:text-white hover:border-[#6D5DF6]/50'
-              }`}
-            >
-              <Sparkles className="w-5 h-5" />
-            </button>
-          </div>
+        {/* Bottom Platform Spaces */}
+        <div className="mt-auto pt-2 border-t border-white/10 w-full flex flex-col items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSpace('hub');
+              setMobileNavOpen(false);
+            }}
+            title="Community Hub (XP, Events & Marketplace)"
+            aria-label="Community Hub"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'hub'
+                ? 'rounded-xl bg-gradient-to-br from-[#06B6D4] to-[#3B82F6] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-cyan-300 hover:text-white hover:border-cyan-400/50'
+            }`}
+          >
+            <Trophy className="w-4 h-4" />
+          </button>
 
-          <div className="relative flex items-center justify-center w-full">
-            {activeSpace === 'owner' && (
-              <span className="absolute left-0 w-1 h-8 rounded-r-full bg-white" />
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setActiveSpace('owner');
-                setMobileNavOpen(false);
-              }}
-              title="Owner Dashboard"
-              aria-label="Owner Dashboard"
-              className={`w-12 h-12 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-                activeSpace === 'owner'
-                  ? 'rounded-xl bg-[#6D5DF6] border-transparent text-white'
-                  : 'rounded-3xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-zinc-300 hover:text-white hover:border-[#6D5DF6]/50'
-              }`}
-            >
-              <Shield className="w-5 h-5" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setStoreHighlightSku(null);
+              setActiveSpace('store');
+              setMobileNavOpen(false);
+            }}
+            title="NEXORA Premium Store"
+            aria-label="NEXORA Premium Store"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'store'
+                ? 'rounded-xl bg-gradient-to-br from-[#6D5DF6] to-[#3B82F6] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-[#A59BFF] hover:text-white hover:border-[#6D5DF6]/50'
+            }`}
+          >
+            <Sparkles className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSpace('wallet');
+              setMobileNavOpen(false);
+            }}
+            title="Wallet & bKash Orders"
+            aria-label="Wallet and bKash Orders"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'wallet'
+                ? 'rounded-xl bg-[#3B82F6] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-zinc-300 hover:text-white hover:border-[#3B82F6]/50'
+            }`}
+          >
+            <Wallet className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSpace('support');
+              setMobileNavOpen(false);
+            }}
+            title="Support Center"
+            aria-label="Support Center"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'support'
+                ? 'rounded-xl bg-[#6D5DF6] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-zinc-300 hover:text-white hover:border-[#6D5DF6]/50'
+            }`}
+          >
+            <LifeBuoy className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSpace('owner');
+              setMobileNavOpen(false);
+            }}
+            title="Owner & Governance Console"
+            aria-label="Owner Console"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'owner'
+                ? 'rounded-xl bg-[#6D5DF6] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-zinc-300 hover:text-white hover:border-[#6D5DF6]/50'
+            }`}
+          >
+            <Shield className="w-4 h-4" />
+          </button>
         </div>
       </nav>
 
       {/* Column 2: Channel / DM Sidebar (248px) */}
-      {activeSpace !== 'owner' && activeSpace !== 'store' && (
-      <aside className="w-[248px] h-full bg-[#16171B] border-r border-white/[0.06] flex flex-col shrink-0">
-        {activeSpace === 'home' ? (
-          <>
-            <div className="h-[52px] shrink-0 px-4 flex items-center justify-between border-b border-white/[0.06]">
-              <span className="font-display font-bold text-sm text-white tracking-tight">
-                NEXORA CHAT
-              </span>
-              <button
-                type="button"
-                onClick={() => setServerModal({ mode: 'create_or_join' })}
-                title="Join or Create Server"
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 cursor-pointer"
-              >
-                <KeyRound className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-2.5 space-y-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveHomeTarget('friends');
-                  setMobileNavOpen(false);
-                }}
-                className={`w-full px-3 py-2 rounded-xl text-sm font-medium flex items-center justify-between transition-colors cursor-pointer ${
-                  activeHomeTarget === 'friends'
-                    ? 'bg-[#262830] text-white'
-                    : 'text-zinc-300 hover:bg-white/[0.04] hover:text-white'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Users className="w-4 h-4 text-[#6D5DF6]" />
-                  <span>Friends</span>
+      {(activeSpace === 'home' || Boolean(activeServer)) && (
+        <aside className="w-[248px] h-full bg-[#16171B] border-r border-white/[0.06] flex flex-col shrink-0">
+          {activeSpace === 'home' ? (
+            <>
+              <div className="h-[52px] shrink-0 px-3.5 flex items-center justify-between border-b border-white/[0.06]">
+                <span className="font-display font-bold text-sm text-white tracking-tight">
+                  NEXORA CHAT
                 </span>
-                {pendingIncomingCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-mono-tabular">
-                    {pendingIncomingCount}
-                  </span>
-                )}
-              </button>
-
-              <div className="space-y-1">
-                <div className="px-2.5 py-1 flex items-center justify-between text-[11px] font-semibold text-zinc-400">
-                  <span>Direct Messages</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveHomeTarget('friends');
-                      setMobileNavOpen(false);
-                    }}
-                    title="Find Friends"
-                    className="hover:text-white cursor-pointer"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {sortedDmThreads.length === 0 ? (
-                  <p className="px-2.5 py-3 text-xs text-zinc-500 leading-relaxed">
-                    No direct messages yet. Add friends or message a server member to start chatting.
-                  </p>
-                ) : (
-                  sortedDmThreads.map((thread) => {
-                    const otherId = thread.participantIds.find((id) => id !== currentUser.id);
-                    const peer = otherId ? usersMap.get(otherId) : undefined;
-                    if (!peer) return null;
-                    const unread = unreadCounts[thread.id] || 0;
-                    const active = activeHomeTarget === thread.id;
-
-                    return (
-                      <button
-                        key={thread.id}
-                        type="button"
-                        onClick={() => handleSelectDm(thread.id)}
-                        className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#262830] text-white'
-                            : unread > 0
-                            ? 'text-white font-semibold hover:bg-white/[0.04]'
-                            : 'text-zinc-300 hover:bg-white/[0.04]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Avatar
-                            src={peer.avatarUrl}
-                            username={peer.username}
-                            size="sm"
-                            status={peer.effectiveStatus}
-                            showStatus
-                            decoration={peer.avatarDecoration}
-                          />
-                          <span className="text-sm truncate">{peer.username}</span>
-                        </div>
-                        {unread > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-[#6D5DF6] text-white text-[10px] font-mono-tabular shrink-0">
-                            {unread}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </>
-        ) : activeServer ? (
-          <>
-            {/* Server Header */}
-            <div className="h-[52px] shrink-0 px-4 flex items-center justify-between gap-2 border-b border-white/[0.06]">
-              <span className="font-display font-bold text-sm text-white truncate">
-                {activeServer.name}
-              </span>
-              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
-                  onClick={() =>
-                    setServerModal({ mode: 'settings', server: activeServer })
-                  }
-                  title="Server Settings & Invite Code"
+                  onClick={() => setServerModal({ mode: 'create_or_join' })}
+                  title="Join or Create Server"
                   className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 cursor-pointer"
                 >
-                  <Settings className="w-4 h-4" />
+                  <KeyRound className="w-4 h-4" />
                 </button>
-                {activeServer.ownerId !== currentUser.id && (
+              </div>
+
+              {/* Compact Quick Utility Row */}
+              <div className="px-2.5 pt-2.5 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setGlobalSearchOpen(true)}
+                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#111214] border border-white/[0.06] text-xs text-zinc-400 hover:text-white flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span className="truncate">Search (Ctrl+K)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotificationsOpen(true);
+                    setNotificationAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
+                  }}
+                  title="Notifications"
+                  className="relative p-1.5 rounded-lg bg-[#111214] border border-white/[0.06] text-zinc-300 hover:text-white cursor-pointer"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  {unreadAlertsCount > 0 && (
+                    <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-rose-500" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiDrawerOpen(true)}
+                  title="NEXORA AI Assistant"
+                  className="p-1.5 rounded-lg bg-[#111214] border border-white/[0.06] text-cyan-300 hover:text-white cursor-pointer"
+                >
+                  <Bot className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCallHistory(true)}
+                  title="Call History"
+                  className="p-1.5 rounded-lg bg-[#111214] border border-white/[0.06] text-zinc-300 hover:text-white cursor-pointer"
+                >
+                  <History className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-2.5 space-y-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveHomeTarget('friends');
+                    setMobileNavOpen(false);
+                  }}
+                  className={`w-full px-3 py-2 rounded-xl text-sm font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                    activeHomeTarget === 'friends'
+                      ? 'bg-[#262830] text-white'
+                      : 'text-zinc-300 hover:bg-white/[0.04] hover:text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Users className="w-4 h-4 text-[#6D5DF6]" />
+                    <span>Friends</span>
+                  </span>
+                  {pendingIncomingCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-mono-tabular">
+                      {pendingIncomingCount}
+                    </span>
+                  )}
+                </button>
+
+                {/* Group DMs Section */}
+                <div className="space-y-1">
+                  <div className="px-2.5 py-1 flex items-center justify-between text-[11px] font-semibold text-zinc-400">
+                    <span>Group DMs</span>
+                    <button
+                      type="button"
+                      onClick={() => setGroupDmModal({ mode: 'create' })}
+                      title="New Group DM"
+                      className="hover:text-white cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {sortedGroupDms.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setGroupDmModal({ mode: 'create' })}
+                      className="w-full px-2.5 py-2 rounded-xl border border-dashed border-white/10 text-xs text-zinc-500 hover:text-zinc-300 hover:border-white/20 text-left cursor-pointer"
+                    >
+                      + Create a Group DM
+                    </button>
+                  ) : (
+                    sortedGroupDms.map((grp) => {
+                      const unread = unreadCounts[grp.id] || 0;
+                      const active = activeHomeTarget === grp.id;
+                      return (
+                        <button
+                          key={grp.id}
+                          type="button"
+                          onClick={() => handleSelectDm(grp.id)}
+                          className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#262830] text-white'
+                              : unread > 0
+                              ? 'text-white font-semibold hover:bg-white/[0.04]'
+                              : 'text-zinc-300 hover:bg-white/[0.04]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#6D5DF6] to-[#06B6D4] flex items-center justify-center shrink-0">
+                              <Users className="w-4 h-4 text-white" />
+                            </div>
+                            <div className="min-w-0 text-left">
+                              <div className="text-xs font-medium truncate">{grp.name}</div>
+                              <div className="text-[10px] text-zinc-500">
+                                {grp.participantIds.length} members
+                              </div>
+                            </div>
+                          </div>
+                          {unread > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-[#6D5DF6] text-white text-[10px] font-mono-tabular shrink-0">
+                              {unread}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Direct Messages Section */}
+                <div className="space-y-1">
+                  <div className="px-2.5 py-1 flex items-center justify-between text-[11px] font-semibold text-zinc-400">
+                    <span>Direct Messages</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveHomeTarget('friends');
+                        setMobileNavOpen(false);
+                      }}
+                      title="Find Friends"
+                      className="hover:text-white cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {sortedDmThreads.length === 0 ? (
+                    <p className="px-2.5 py-3 text-xs text-zinc-500 leading-relaxed">
+                      No direct messages yet. Add friends or message a server member to start chatting.
+                    </p>
+                  ) : (
+                    sortedDmThreads.map((thread) => {
+                      const otherId = thread.participantIds.find((id) => id !== currentUser.id);
+                      const peer = otherId ? usersMap.get(otherId) : undefined;
+                      if (!peer) return null;
+                      const unread = unreadCounts[thread.id] || 0;
+                      const active = activeHomeTarget === thread.id;
+
+                      return (
+                        <button
+                          key={thread.id}
+                          type="button"
+                          onClick={() => handleSelectDm(thread.id)}
+                          className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#262830] text-white'
+                              : unread > 0
+                              ? 'text-white font-semibold hover:bg-white/[0.04]'
+                              : 'text-zinc-300 hover:bg-white/[0.04]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Avatar
+                              src={peer.avatarUrl}
+                              username={peer.username}
+                              size="sm"
+                              status={peer.effectiveStatus}
+                              showStatus
+                              decoration={peer.avatarDecoration}
+                            />
+                            <NameText
+                              username={peer.username}
+                              effect={peer.nameEffect}
+                              className="text-sm truncate"
+                            />
+                          </div>
+                          {unread > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-[#6D5DF6] text-white text-[10px] font-mono-tabular shrink-0">
+                              {unread}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </>
+          ) : activeServer ? (
+            <>
+              {/* Server Header */}
+              <div className="h-[52px] shrink-0 px-3.5 flex items-center justify-between gap-2 border-b border-white/[0.06]">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-display font-bold text-sm text-white truncate">
+                    {activeServer.name}
+                  </span>
+                  {activeServer.verifiedBadge && (
+                    <BadgeCheck className="w-4 h-4 text-cyan-400 shrink-0" />
+                  )}
+                </div>
+                <div className="flex items-center gap-0.5 shrink-0">
                   <button
                     type="button"
-                    onClick={async () => {
-                      await api.leaveServer(activeServer.id);
-                      setServers((prev) => prev.filter((s) => s.id !== activeServer.id));
-                      setActiveSpace('home');
-                    }}
-                    title="Leave Server"
-                    className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                    onClick={() => setStudioServer(activeServer)}
+                    title="NEXORA Server Studio"
+                    className="p-1.5 rounded-lg text-cyan-300 hover:text-white hover:bg-white/5 cursor-pointer"
                   >
-                    <LogOut className="w-4 h-4" />
+                    <SlidersHorizontal className="w-4 h-4" />
                   </button>
-                )}
-              </div>
-            </div>
-
-            {/* Invite Pill Strip */}
-            <div className="px-3 pt-3 pb-1 space-y-2">
-              {activeServer.status !== 'active' && (
-                <div className="px-3 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-[11px] font-medium text-rose-300 capitalize">
-                  Status: {activeServer.status}
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => setServerModal({ mode: 'settings', server: activeServer })}
-                className="w-full px-3 py-2 rounded-xl bg-[#111214] border border-white/[0.06] hover:border-[#6D5DF6]/40 flex items-center justify-between text-xs transition-colors cursor-pointer"
-              >
-                <span className="text-zinc-400">Invite Code</span>
-                <span className="font-mono-tabular font-semibold text-[#8E82FF]">
-                  {activeServer.inviteCode}
-                </span>
-              </button>
-            </div>
-
-            {/* Channels List */}
-            <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
-              <div className="px-2 py-1.5 flex items-center justify-between text-xs font-medium text-zinc-400">
-                <span>Text Channels</span>
-                {activeServer.ownerId === currentUser.id && (
                   <button
                     type="button"
                     onClick={() =>
-                      setChannelModal({ serverId: activeServer.id, channel: null })
+                      setServerModal({ mode: 'settings', server: activeServer })
                     }
-                    title="Create Channel"
-                    className="p-1 rounded hover:bg-white/10 hover:text-white cursor-pointer"
+                    title="Server Settings & Invite Code"
+                    className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Settings className="w-4 h-4" />
                   </button>
-                )}
-              </div>
-
-              {activeServerChannels.map((chn) => {
-                const isSelected = activeChannel?.id === chn.id;
-                const unread = unreadCounts[chn.id] || 0;
-                return (
-                  <div
-                    key={chn.id}
-                    className={`group flex items-center justify-between rounded-xl px-2.5 py-2 transition-colors ${
-                      isSelected
-                        ? 'bg-[#262830] text-white'
-                        : unread > 0
-                        ? 'text-white font-semibold hover:bg-white/[0.04]'
-                        : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
-                    }`}
-                  >
+                  {activeServer.ownerId !== currentUser.id && (
                     <button
                       type="button"
-                      onClick={() => handleSelectChannel(activeServer.id, chn.id)}
-                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                      onClick={async () => {
+                        await api.leaveServer(activeServer.id);
+                        setServers((prev) => prev.filter((s) => s.id !== activeServer.id));
+                        setActiveSpace('home');
+                      }}
+                      title="Leave Server"
+                      className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                     >
-                      {chn.permission === 'owner_only' ? (
-                        <Lock className="w-4 h-4 text-[#6D5DF6] shrink-0" />
-                      ) : (
-                        <Hash className="w-4 h-4 text-zinc-500 shrink-0" />
-                      )}
-                      <span className="text-sm truncate">{chn.name}</span>
+                      <LogOut className="w-4 h-4" />
                     </button>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      {unread > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-[#6D5DF6] text-white text-[10px] font-mono-tabular">
-                          {unread}
-                        </span>
-                      )}
-                      {activeServer.ownerId === currentUser.id && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setChannelModal({ serverId: activeServer.id, channel: chn })
-                          }
-                          title="Channel Settings"
-                          className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
-                        >
-                          <Settings className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        ) : null}
-
-        {/* Pinned User Profile Bar */}
-        <div className="shrink-0 p-2.5 border-t border-white/[0.06] bg-[#131418]">
-          <button
-            type="button"
-            onClick={() => setProfileModalOpen(true)}
-            className="w-full p-2 rounded-xl hover:bg-white/[0.05] flex items-center justify-between gap-2 transition-colors cursor-pointer text-left"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Avatar
-                src={currentUser.avatarUrl}
-                username={currentUser.username}
-                size="sm"
-                status={currentUser.statusPreference}
-                showStatus
-                decoration={currentUser.avatarDecoration}
-              />
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-white truncate">
-                  {currentUser.username}
-                </div>
-                <div className="text-[11px] text-zinc-400 truncate">
-                  {currentUser.bio || (currentUser.statusPreference === 'offline' ? 'Invisible' : currentUser.statusPreference)}
+                  )}
                 </div>
               </div>
+
+              {/* Optional Server Banner + Quick Utilities */}
+              {activeServer.bannerUrl && (
+                <div className="h-20 w-full relative overflow-hidden shrink-0 border-b border-white/[0.06]">
+                  <img
+                    src={activeServer.bannerUrl}
+                    alt={`${activeServer.name} banner`}
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#16171B] to-transparent" />
+                </div>
+              )}
+
+              <div className="px-2.5 pt-2.5 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setGlobalSearchOpen(true)}
+                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#111214] border border-white/[0.06] text-xs text-zinc-400 hover:text-white flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span className="truncate">Search</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotificationsOpen(true);
+                    setNotificationAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
+                  }}
+                  title="Notifications"
+                  className="relative p-1.5 rounded-lg bg-[#111214] border border-white/[0.06] text-zinc-300 hover:text-white cursor-pointer"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  {unreadAlertsCount > 0 && (
+                    <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-rose-500" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiDrawerOpen(true)}
+                  title="NEXORA AI Assistant"
+                  className="p-1.5 rounded-lg bg-[#111214] border border-white/[0.06] text-cyan-300 hover:text-white cursor-pointer"
+                >
+                  <Bot className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Invite & Boost Strip */}
+              <div className="px-3 pt-2.5 pb-1 space-y-1.5">
+                {activeServer.status !== 'active' && (
+                  <div className="px-3 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-[11px] font-medium text-rose-300 capitalize">
+                    Status: {activeServer.status}
+                  </div>
+                )}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setServerModal({ mode: 'settings', server: activeServer })}
+                    className="flex-1 px-2.5 py-1.5 rounded-xl bg-[#111214] border border-white/[0.06] hover:border-[#6D5DF6]/40 flex items-center justify-between text-[11px] transition-colors cursor-pointer"
+                  >
+                    <span className="text-zinc-400">Invite</span>
+                    <span className="font-mono-tabular font-semibold text-[#8E82FF]">
+                      {activeServer.inviteCode}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStudioServer(activeServer)}
+                    title="Boost & Studio"
+                    className="px-2 py-1.5 rounded-xl bg-[#111214] border border-white/[0.06] hover:border-cyan-400/40 flex items-center gap-1 text-[11px] text-cyan-300 cursor-pointer"
+                  >
+                    <Rocket className="w-3 h-3" />
+                    <span className="font-mono-tabular">L{activeServer.boostLevel || 0}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Categorized Channels List */}
+              <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
+                <div className="px-2 py-1 flex items-center justify-between text-xs font-medium text-zinc-400">
+                  <span>Channels</span>
+                  {activeServer.ownerId === currentUser.id && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setChannelModal({ serverId: activeServer.id, channel: null })
+                      }
+                      title="Create Channel"
+                      className="p-1 rounded hover:bg-white/10 hover:text-white cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {activeServerCategories.map((cat) => {
+                  const catChannels = activeServerChannels.filter(
+                    (c) => c.categoryId === cat.id
+                  );
+                  const isCollapsed = Boolean(collapsedCategories[cat.id]);
+                  return (
+                    <div key={cat.id} className="space-y-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedCategories((prev) => ({
+                            ...prev,
+                            [cat.id]: !isCollapsed,
+                          }))
+                        }
+                        className="w-full px-1.5 py-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight className="w-3 h-3" />
+                        ) : (
+                          <ChevronDown className="w-3 h-3" />
+                        )}
+                        <span className="truncate">{cat.name}</span>
+                      </button>
+                      {!isCollapsed && (
+                        <div className="space-y-0.5">{catChannels.map(renderChannelRow)}</div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {uncategorizedChannels.length > 0 && (
+                  <div className="space-y-0.5">
+                    {activeServerCategories.length > 0 && (
+                      <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                        General
+                      </div>
+                    )}
+                    {uncategorizedChannels.map(renderChannelRow)}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : null}
+
+          {/* Active Voice Room Strip */}
+          {joinedVoiceChannel && (
+            <div className="px-3 py-2 bg-emerald-500/10 border-t border-emerald-500/20 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveCall({
+                    callId: `vc_${joinedVoiceChannel.id}`,
+                    scope: 'voice_channel',
+                    targetId: joinedVoiceChannel.id,
+                    title: joinedVoiceChannel.name,
+                    mediaMode: 'audio',
+                    isCaller: true,
+                  })
+                }
+                className="min-w-0 text-left cursor-pointer"
+              >
+                <div className="text-[11px] font-semibold text-emerald-300 flex items-center gap-1">
+                  <Mic className="w-3 h-3" />
+                  <span>Voice Connected</span>
+                </div>
+                <div className="text-[11px] text-zinc-300 truncate">{joinedVoiceChannel.name}</div>
+              </button>
+              <button
+                type="button"
+                onClick={leaveVoiceChannel}
+                title="Disconnect Voice"
+                className="p-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 cursor-pointer"
+              >
+                <PhoneOff className="w-3.5 h-3.5" />
+              </button>
             </div>
-            <Settings className="w-4 h-4 text-zinc-400 shrink-0" />
-          </button>
-        </div>
-      </aside>
+          )}
+
+          {/* Pinned User Profile Bar */}
+          <div className="shrink-0 p-2.5 border-t border-white/[0.06] bg-[#131418]">
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(true)}
+              className="w-full p-2 rounded-xl hover:bg-white/[0.05] flex items-center justify-between gap-2 transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Avatar
+                  src={currentUser.avatarUrl}
+                  username={currentUser.username}
+                  size="sm"
+                  status={currentUser.statusPreference}
+                  showStatus
+                  decoration={currentUser.avatarDecoration}
+                />
+                <div className="min-w-0">
+                  <NameText
+                    username={currentUser.username}
+                    effect={currentUser.nameEffect}
+                    className="text-xs font-semibold truncate block"
+                  />
+                  <div className="text-[11px] text-zinc-400 truncate">
+                    {currentUser.customStatusText
+                      ? `${currentUser.customStatusEmoji || ''} ${currentUser.customStatusText}`.trim()
+                      : currentUser.bio ||
+                        (currentUser.statusPreference === 'offline'
+                          ? 'Invisible'
+                          : currentUser.statusPreference)}
+                  </div>
+                </div>
+              </div>
+              <Settings className="w-4 h-4 text-zinc-400 shrink-0" />
+            </button>
+          </div>
+        </aside>
       )}
     </div>
   );
@@ -1134,15 +2033,21 @@ export default function App() {
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-medium text-zinc-100 truncate">
-                      {member.username}
-                    </span>
+                    <NameText
+                      username={member.username}
+                      effect={member.nameEffect}
+                      className="text-sm font-medium truncate"
+                    />
                     {activeServer.ownerId === member.id && (
                       <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                     )}
                   </div>
-                  {member.bio && (
-                    <div className="text-[11px] text-zinc-400 truncate">{member.bio}</div>
+                  {(member.customStatusText || member.bio) && (
+                    <div className="text-[11px] text-zinc-400 truncate">
+                      {member.customStatusText
+                        ? `${member.customStatusEmoji || ''} ${member.customStatusText}`.trim()
+                        : member.bio}
+                    </div>
                   )}
                 </div>
               </button>
@@ -1171,7 +2076,11 @@ export default function App() {
                   decoration={member.avatarDecoration}
                 />
                 <div className="min-w-0 flex-1 flex items-center gap-1.5">
-                  <span className="text-sm text-zinc-300 truncate">{member.username}</span>
+                  <NameText
+                    username={member.username}
+                    effect={member.nameEffect}
+                    className="text-sm truncate"
+                  />
                   {activeServer.ownerId === member.id && (
                     <Crown className="w-3.5 h-3.5 text-amber-400/70 shrink-0" />
                   )}
@@ -1185,7 +2094,7 @@ export default function App() {
   ) : null;
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#111214] text-[#F2F3F5] flex relative">
+    <div className="h-screen w-screen overflow-hidden bg-[#111214] text-[#F2F3F5] flex relative pb-14 lg:pb-0">
       {/* Desktop Left Columns */}
       <div className="hidden lg:flex h-full">{navigationColumns}</div>
 
@@ -1207,6 +2116,13 @@ export default function App() {
           onUserUpdated={(u) => setCurrentUser(u)}
           onOpenMobileNav={() => setMobileNavOpen(true)}
         />
+      ) : activeSpace === 'hub' ? (
+        <CommunityHub
+          currentUser={currentUser}
+          servers={servers}
+          onUserUpdated={(u) => setCurrentUser(u)}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
       ) : activeSpace === 'store' ? (
         <PremiumStore
           currentUser={currentUser}
@@ -1218,6 +2134,18 @@ export default function App() {
           }}
           onUserUpdated={(u) => setCurrentUser(u)}
           onOpenCustomize={() => setProfileModalOpen(true)}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onOpenWallet={() => setActiveSpace('wallet')}
+        />
+      ) : activeSpace === 'wallet' ? (
+        <WalletView
+          currentUser={currentUser}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onOpenStore={() => setActiveSpace('store')}
+        />
+      ) : activeSpace === 'support' ? (
+        <SupportCenter
+          currentUser={currentUser}
           onOpenMobileNav={() => setMobileNavOpen(true)}
         />
       ) : activeSpace === 'home' && activeHomeTarget === 'friends' ? (
@@ -1266,6 +2194,10 @@ export default function App() {
           server={activeServer}
           dmThreadId={activeDmThread?.id}
           dmPeer={dmPeer}
+          groupDm={activeGroupDm}
+          onManageGroupDm={
+            activeGroupDm ? () => setGroupDmModal({ mode: 'manage', group: activeGroupDm }) : undefined
+          }
           currentUser={currentUser}
           usersMap={usersMap}
           messages={messagesByTarget[currentChatTarget.id] || []}
@@ -1274,6 +2206,14 @@ export default function App() {
           onRetryMessages={() =>
             void loadMessagesForTarget(currentChatTarget.type, currentChatTarget.id)
           }
+          typingUsernames={currentTypingUsernames}
+          onEmitTyping={(isTyping) => {
+            sendWs({
+              type: isTyping ? 'typing:start' : 'typing:stop',
+              targetType: currentChatTarget.type,
+              targetId: currentChatTarget.id,
+            });
+          }}
           showMemberList={showMemberList}
           onToggleMemberList={() => {
             if (window.innerWidth < 1024) {
@@ -1322,6 +2262,22 @@ export default function App() {
               };
             });
           }}
+          onStartCall={
+            currentChatTarget.type === 'dm' && dmPeer
+              ? (mediaMode) => startCall('dm', currentChatTarget.id, dmPeer.username, mediaMode)
+              : currentChatTarget.type === 'group_dm' && activeGroupDm
+              ? (mediaMode) => startCall('group_dm', activeGroupDm.id, activeGroupDm.name, mediaMode)
+              : undefined
+          }
+          forwardDestinations={forwardDestinations}
+          bookmarks={bookmarks}
+          onToggleBookmark={handleToggleBookmark}
+          isMuted={notificationPrefs.mutedTargetIds.includes(currentChatTarget.id)}
+          onToggleMute={() => void handleToggleMuteTarget(currentChatTarget.id)}
+          onReportMessage={(m) => {
+            setReportTargetMsg(m);
+            setReportReason('');
+          }}
         />
       ) : (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#1B1C21] space-y-4">
@@ -1329,7 +2285,7 @@ export default function App() {
             Create or Join a Server
           </h2>
           <p className="text-sm text-zinc-400 max-w-md">
-            Start your own community space or join an existing server with an invite code.
+            Start your own community space or join an existing server with an invite code or slug.
           </p>
           <button
             type="button"
@@ -1357,7 +2313,402 @@ export default function App() {
         </div>
       )}
 
-      {/* Modals */}
+      {/* Android Mobile Bottom Navigation Bar (compact 56px <=15% viewport height) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-[#111214]/95 backdrop-blur-md border-t border-white/[0.08] flex items-center justify-around px-2"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setActiveSpace('home');
+            setMobileMoreOpen(false);
+          }}
+          className={`min-w-[48px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
+            activeSpace === 'home' ? 'text-[#8E82FF]' : 'text-zinc-400'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>Home</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMobileNavOpen(true);
+            setMobileMoreOpen(false);
+          }}
+          className={`min-w-[48px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
+            activeServer ? 'text-white' : 'text-zinc-400'
+          }`}
+        >
+          <Menu className="w-4 h-4" />
+          <span>Spaces</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveSpace('hub');
+            setMobileMoreOpen(false);
+          }}
+          className={`min-w-[48px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
+            activeSpace === 'hub' ? 'text-cyan-300' : 'text-zinc-400'
+          }`}
+        >
+          <Trophy className="w-4 h-4" />
+          <span>Hub</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveSpace('store');
+            setMobileMoreOpen(false);
+          }}
+          className={`min-w-[48px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
+            activeSpace === 'store' ? 'text-[#A59BFF]' : 'text-zinc-400'
+          }`}
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>Store</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobileMoreOpen((v) => !v)}
+          className={`min-w-[48px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
+            mobileMoreOpen ? 'text-white' : 'text-zinc-400'
+          }`}
+        >
+          <MoreHorizontal className="w-4 h-4" />
+          <span>More</span>
+        </button>
+      </nav>
+
+      {/* Mobile "More" Action Sheet */}
+      {mobileMoreOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-40 bg-black/70 flex items-end"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full rounded-t-2xl bg-[#18191D] border-t border-white/10 p-4 pb-6 grid grid-cols-2 gap-2.5"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setActiveSpace('wallet');
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <Wallet className="w-4 h-4 text-[#3B82F6]" />
+              <span>Wallet & bKash</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setActiveSpace('support');
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <LifeBuoy className="w-4 h-4 text-[#6D5DF6]" />
+              <span>Support Center</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setGlobalSearchOpen(true);
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <Search className="w-4 h-4 text-zinc-300" />
+              <span>Global Search</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setNotificationsOpen(true);
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <Bell className="w-4 h-4 text-amber-300" />
+              <span>Notifications ({unreadAlertsCount})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setAiDrawerOpen(true);
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <Bot className="w-4 h-4 text-cyan-300" />
+              <span>NEXORA AI</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setShowCallHistory(true);
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <History className="w-4 h-4 text-emerald-300" />
+              <span>Call History</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setProfileModalOpen(true);
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <Settings className="w-4 h-4 text-zinc-300" />
+              <span>Profile & 2FA</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setActiveSpace('owner');
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <Shield className="w-4 h-4 text-[#8E82FF]" />
+              <span>Owner Console</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* WebRTC Call & Voice Manager */}
+      <CallOverlay
+        currentUser={currentUser}
+        usersMap={usersMap}
+        sendWs={sendWs}
+        incomingInvite={incomingInvite}
+        onDismissInvite={() => setIncomingInvite(null)}
+        activeCall={activeCall}
+        onCallEnded={() => {
+          if (joinedVoiceChannelId && activeCall?.scope === 'voice_channel') {
+            sendWs({ type: 'voice:leave', channelId: joinedVoiceChannelId });
+            setJoinedVoiceChannelId(null);
+          }
+          setActiveCall(null);
+        }}
+        onRegisterSignalingHandler={(fn) => {
+          signalingHandlerRef.current = fn;
+        }}
+        showHistoryModal={showCallHistory}
+        onCloseHistoryModal={() => setShowCallHistory(false)}
+        onAcceptInvite={(invite, mediaMode) => {
+          setIncomingInvite(null);
+          sendWs({
+            type: 'call:accept',
+            callId: invite.callId,
+            scope: invite.scope,
+            targetId: invite.targetId,
+            mediaMode,
+          });
+          setActiveCall({
+            callId: invite.callId,
+            scope: invite.scope,
+            targetId: invite.targetId,
+            title: invite.fromUser.username,
+            mediaMode,
+            isCaller: false,
+          });
+        }}
+      />
+
+      {/* Global Search Modal */}
+      {globalSearchOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-start justify-center p-4 pt-16"
+          onClick={() => setGlobalSearchOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl rounded-2xl bg-[#18191D] border border-white/10 shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3 border-b border-white/[0.06] flex items-center gap-2.5">
+              <Search className="w-4 h-4 text-zinc-400" />
+              <input
+                autoFocus
+                type="text"
+                value={globalSearchQuery}
+                onChange={(e) => setGlobalSearchQuery(e.target.value)}
+                placeholder="Search servers, channels, users, or loaded messages..."
+                className="flex-1 bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setGlobalSearchOpen(false)}
+                className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="max-h-96 overflow-y-auto p-3 space-y-3">
+              {!globalSearchQuery.trim() ? (
+                <p className="text-xs text-zinc-500 text-center py-6">
+                  Start typing to jump across servers, channels, members, or messages.
+                </p>
+              ) : (
+                <>
+                  {globalSearchResults.servers.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        handleSelectServer(s.id);
+                        setGlobalSearchOpen(false);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.05] flex items-center justify-between text-xs text-white cursor-pointer"
+                    >
+                      <span>Server · {s.name}</span>
+                      <span className="text-zinc-500">{s.memberIds.length} members</span>
+                    </button>
+                  ))}
+                  {globalSearchResults.channels.map(({ channel, server }) => (
+                    <button
+                      key={channel.id}
+                      type="button"
+                      onClick={() => {
+                        if (server) handleSelectChannel(server.id, channel.id);
+                        setGlobalSearchOpen(false);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.05] flex items-center justify-between text-xs text-white cursor-pointer"
+                    >
+                      <span>#{channel.name}</span>
+                      <span className="text-zinc-500">{server?.name}</span>
+                    </button>
+                  ))}
+                  {globalSearchResults.users.map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => {
+                        setInspectedUser(u);
+                        setGlobalSearchOpen(false);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.05] flex items-center gap-2 text-xs text-white cursor-pointer"
+                    >
+                      <Avatar src={u.avatarUrl} username={u.username} size="xs" />
+                      <span>@{u.username}</span>
+                      <span className="text-zinc-500 ml-auto">{u.nexoraId}</span>
+                    </button>
+                  ))}
+                  {globalSearchResults.messages.map((m) => (
+                    <div
+                      key={m.id}
+                      className="px-3 py-2 rounded-xl bg-[#111214] border border-white/[0.05] text-xs"
+                    >
+                      <div className="text-zinc-400">
+                        {usersMap.get(m.authorId)?.username || 'Member'}
+                      </div>
+                      <div className="text-zinc-200 truncate">{m.content}</div>
+                    </div>
+                  ))}
+                  {globalSearchResults.servers.length === 0 &&
+                    globalSearchResults.channels.length === 0 &&
+                    globalSearchResults.users.length === 0 &&
+                    globalSearchResults.messages.length === 0 && (
+                      <p className="text-xs text-zinc-500 text-center py-6">No matches found.</p>
+                    )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Notification Center Drawer */}
+      {notificationsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex justify-end"
+          onClick={() => setNotificationsOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm h-full bg-[#18191D] border-l border-white/10 flex flex-col"
+          >
+            <div className="px-4 py-3 border-b border-white/[0.06] flex items-center justify-between">
+              <div className="flex items-center gap-2 font-display font-bold text-sm text-white">
+                <Bell className="w-4 h-4 text-[#6D5DF6]" />
+                <span>Notifications</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNotificationsOpen(false)}
+                className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="px-4 py-3 border-b border-white/[0.06] flex items-center justify-between gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => void handleToggleDnd()}
+                className={`px-3 py-1.5 rounded-lg border cursor-pointer ${
+                  notificationPrefs.dnd
+                    ? 'bg-rose-500/20 border-rose-500/30 text-rose-200'
+                    : 'bg-[#111214] border-white/10 text-zinc-300'
+                }`}
+              >
+                {notificationPrefs.dnd ? 'Do Not Disturb: ON' : 'Do Not Disturb: OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleToggleSound(!notificationPrefs.soundEnabled)}
+                className="px-3 py-1.5 rounded-lg bg-[#111214] border border-white/10 text-zinc-300 cursor-pointer"
+              >
+                Sound: {notificationPrefs.soundEnabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {notificationAlerts.length === 0 ? (
+                <p className="text-xs text-zinc-500 text-center py-10">
+                  No new alerts right now.
+                </p>
+              ) : (
+                notificationAlerts.map((al) => (
+                  <button
+                    key={al.id}
+                    type="button"
+                    onClick={() => {
+                      if (al.linkSpace) setActiveSpace(al.linkSpace);
+                      setNotificationsOpen(false);
+                    }}
+                    className="w-full text-left p-3 rounded-xl bg-[#111214] border border-white/[0.06] hover:border-[#6D5DF6]/40 space-y-1 cursor-pointer"
+                  >
+                    <div className="text-xs font-semibold text-white">{al.title}</div>
+                    <div className="text-xs text-zinc-400 line-clamp-2">{al.body}</div>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* NEXORA AI Drawer */}
+      {aiDrawerOpen && (
+        <NexoraAiDrawer
+          serverName={activeServer?.name}
+          channelName={activeChannel?.name}
+          onClose={() => setAiDrawerOpen(false)}
+        />
+      )}
+
+      {/* Server Create / Join / Settings Modal */}
       {serverModal && (
         <ServerModal
           mode={serverModal.mode}
@@ -1395,9 +2746,41 @@ export default function App() {
         />
       )}
 
+      {/* NEXORA Server Studio Modal */}
+      {studioServer && (
+        <ServerStudioModal
+          server={servers.find((s) => s.id === studioServer.id) || studioServer}
+          channels={channels.filter((c) => c.serverId === studioServer.id)}
+          categories={categories.filter((c) => c.serverId === studioServer.id)}
+          roles={serverRoles.filter((r) => r.serverId === studioServer.id)}
+          reactionRoles={reactionRoles.filter((rr) => rr.serverId === studioServer.id)}
+          members={studioServer.memberIds
+            .map((id) => usersMap.get(id))
+            .filter((u): u is PublicUser => Boolean(u))}
+          currentUser={currentUser}
+          onClose={() => setStudioServer(null)}
+          onServerUpdated={(srv) => {
+            setServers((prev) => prev.map((s) => (s.id === srv.id ? srv : s)));
+            setStudioServer(srv);
+          }}
+          onUserUpdated={(u) => setCurrentUser(u)}
+          onCategoryAdded={(cat) => {
+            setCategories((prev) => (prev.some((c) => c.id === cat.id) ? prev : [...prev, cat]));
+          }}
+          onRoleAdded={(role) => {
+            setServerRoles((prev) => (prev.some((r) => r.id === role.id) ? prev : [...prev, role]));
+          }}
+          onReactionRoleAdded={(rr) => {
+            setReactionRoles((prev) => [...prev, rr]);
+          }}
+        />
+      )}
+
+      {/* Channel Create / Edit Modal */}
       {channelModal && (
         <ChannelModal
           serverId={channelModal.serverId}
+          categories={categories.filter((c) => c.serverId === channelModal.serverId)}
           channel={channelModal.channel}
           canDelete={
             channels.filter((c) => c.serverId === channelModal.serverId).length > 1
@@ -1405,10 +2788,12 @@ export default function App() {
           onClose={() => setChannelModal(null)}
           onCreated={(chn) => {
             setChannels((prev) => (prev.some((c) => c.id === chn.id) ? prev : [...prev, chn]));
-            setActiveChannelByServer((prev) => ({
-              ...prev,
-              [chn.serverId]: chn.id,
-            }));
+            if (chn.type !== 'voice') {
+              setActiveChannelByServer((prev) => ({
+                ...prev,
+                [chn.serverId]: chn.id,
+              }));
+            }
           }}
           onUpdated={(chn) => {
             setChannels((prev) => prev.map((c) => (c.id === chn.id ? chn : c)));
@@ -1419,11 +2804,45 @@ export default function App() {
         />
       )}
 
+      {/* Group DM Create / Manage Modal */}
+      {groupDmModal && (
+        <GroupDmModal
+          mode={groupDmModal.mode}
+          group={groupDmModal.group}
+          currentUser={currentUser}
+          availableUsers={users}
+          onClose={() => setGroupDmModal(null)}
+          onCreated={(group, grpUsers) => {
+            setUsers((prev) => {
+              const ids = new Set(prev.map((u) => u.id));
+              return [...prev, ...grpUsers.filter((u) => !ids.has(u.id))];
+            });
+            setGroupDms((prev) =>
+              prev.some((g) => g.id === group.id) ? prev : [...prev, group]
+            );
+            setActiveSpace('home');
+            setActiveHomeTarget(group.id);
+          }}
+          onUpdated={(group, grpUsers) => {
+            setUsers((prev) => {
+              const ids = new Set(prev.map((u) => u.id));
+              return [...prev, ...grpUsers.filter((u) => !ids.has(u.id))];
+            });
+            setGroupDms((prev) => prev.map((g) => (g.id === group.id ? group : g)));
+          }}
+          onLeft={(groupId) => {
+            setGroupDms((prev) => prev.filter((g) => g.id !== groupId));
+            setActiveHomeTarget('friends');
+          }}
+        />
+      )}
+
+      {/* Profile & Security Modal */}
       {profileModalOpen && (
         <ProfileSettingsModal
           user={currentUser}
-          soundEnabled={soundEnabled}
-          onToggleSound={setSoundEnabled}
+          soundEnabled={notificationPrefs.soundEnabled}
+          onToggleSound={(enabled) => void handleToggleSound(enabled)}
           onUpdated={(u) => setCurrentUser(u)}
           onOpenStore={(sku) => {
             setStoreHighlightSku(sku || null);
@@ -1435,11 +2854,13 @@ export default function App() {
         />
       )}
 
+      {/* User Popover */}
       {inspectedUser && (
         <UserPopover
           targetUser={inspectedUser}
           currentUser={currentUser}
           isServerOwner={activeServer?.ownerId === inspectedUser.id}
+          isBlocked={blockedUserIds.includes(inspectedUser.id)}
           friendship={friendships.find(
             (f) =>
               (f.requesterId === currentUser.id && f.recipientId === inspectedUser.id) ||
@@ -1469,12 +2890,61 @@ export default function App() {
               );
             }
           }}
+          onBlockToggle={handleBlockToggle}
         />
+      )}
+
+      {/* Report Message Modal */}
+      {reportTargetMsg && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#18191D] border border-white/10 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold text-white">
+                <Flag className="w-4 h-4 text-rose-400" />
+                <span>Report Message</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReportTargetMsg(null)}
+                className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-zinc-400 line-clamp-2 bg-[#111214] p-2.5 rounded-xl border border-white/[0.06]">
+              “{reportTargetMsg.content || 'Attachment message'}”
+            </p>
+            <textarea
+              rows={3}
+              value={reportReason}
+              onChange={(e) => setReportReason(e.target.value)}
+              placeholder="Explain why you are reporting this message..."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs text-white focus:outline-none focus:border-rose-400"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReportTargetMsg(null)}
+                className="px-3.5 py-2 rounded-xl bg-white/5 text-xs text-zinc-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={reportBusy || !reportReason.trim()}
+                onClick={() => void handleSubmitMessageReport()}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+              >
+                {reportBusy ? 'Submitting...' : 'Submit Report'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Live Toast Notifications */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)]">
+        <div className="fixed bottom-16 lg:bottom-4 right-4 z-50 flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)]">
           {toasts.map((toast) => (
             <div
               key={toast.id}

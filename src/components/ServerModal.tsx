@@ -122,12 +122,23 @@ export function ServerModal({
     e.preventDefault();
     setError(null);
     setLoading(true);
+    const cleaned = inviteInput.trim();
     try {
-      const res = await api.joinServer(inviteInput);
-      onServerJoined(res.server, res.channels, res.members);
+      if (cleaned.toUpperCase().startsWith('NX-')) {
+        const res = await api.joinServer(cleaned);
+        onServerJoined(res.server, res.channels, res.members);
+      } else {
+        try {
+          const res = await api.joinServerBySlug(cleaned.toLowerCase());
+          onServerJoined(res.server, res.channels, res.members);
+        } catch {
+          const res = await api.joinServer(cleaned);
+          onServerJoined(res.server, res.channels, res.members);
+        }
+      }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Invalid invite code.');
+      setError(err instanceof Error ? err.message : 'Invalid invite code or server slug.');
     } finally {
       setLoading(false);
     }
