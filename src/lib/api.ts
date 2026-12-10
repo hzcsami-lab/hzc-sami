@@ -63,7 +63,20 @@ import type {
   TopupOrderStatus,
   TopupPackageRecord,
   TopupPaymentVerificationLog,
+  CardTradeHistoryRecord,
+  CardTradeRecord,
+  ConstellationPrefs,
+  ConstellationSnapshot,
+  MemoryCapsuleAttachment,
+  MemoryCapsuleVisibility,
+  PlanetOrbitStyle,
+  PopulatedOwnedTradingCard,
+  PublicMemoryCapsule,
   TopupSupplierPublicConfig,
+  TradingCardCategory,
+  TradingCardDefinition,
+  TradingCardRarity,
+  UniversePlanetSummary,
   UserReportRecord,
   UserSessionRecord,
   WalletSummary,
@@ -355,8 +368,8 @@ export const api = {
   },
   uploadImage(
     dataUrl: string,
-    purpose: 'chat' | 'avatar' | 'banner' | 'server_icon' | 'audio' | 'file' | 'support' | 'story' | 'store' = 'chat'
-  ): Promise<{ url: string; mimeType?: string; sizeBytes?: number; kind?: 'image' | 'audio' | 'file' }> {
+    purpose: 'chat' | 'avatar' | 'banner' | 'server_icon' | 'audio' | 'file' | 'support' | 'story' | 'store' | 'capsule' = 'chat'
+  ): Promise<{ url: string; mimeType?: string; sizeBytes?: number; kind?: 'image' | 'audio' | 'file' | 'video' }> {
     return request('/api/uploads', { method: 'POST', body: JSON.stringify({ dataUrl, purpose }) });
   },
   updateProfile(payload: {
@@ -1188,6 +1201,186 @@ export const api = {
   exportOwnerTopupOrders(): Promise<{ csv: string; filename: string }> {
     return request('/api/owner/topup/export');
   },
+
+  // PHASE 1 — NEXORA UNIVERSE
+  getUniversePlanets(): Promise<{
+    planets: UniversePlanetSummary[];
+    themes: Array<{ id: string; name: string; coreGradient: string; glowColor: string; ringColor: string; backdropClass: string }>;
+    icons: string[];
+    orbitStyles: Array<{ id: PlanetOrbitStyle; label: string }>;
+  }> {
+    return request('/api/universe/planets');
+  },
+  createUniversePlanet(payload: {
+    name: string;
+    description?: string;
+    visibility: ServerVisibility;
+    planetTheme?: string;
+    planetIcon?: string;
+    planetOrbitStyle?: PlanetOrbitStyle;
+  }): Promise<{ planet: UniversePlanetSummary; server: ServerRecord; channels: ChannelRecord[] }> {
+    return request('/api/universe/planets', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  updateUniversePlanet(
+    serverId: string,
+    payload: {
+      name?: string;
+      description?: string;
+      visibility?: ServerVisibility;
+      planetTheme?: string;
+      planetIcon?: string;
+      planetBackdrop?: string;
+      planetOrbitStyle?: PlanetOrbitStyle;
+      planetModeratorIds?: string[];
+    }
+  ): Promise<{ planet: UniversePlanetSummary }> {
+    return request(`/api/universe/planets/${serverId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+  },
+  joinUniversePlanet(
+    serverId: string,
+    inviteCode?: string
+  ): Promise<{
+    alreadyMember?: boolean;
+    server: ServerRecord;
+    channels: ChannelRecord[];
+    categories?: ChannelCategoryRecord[];
+    roles?: ServerRoleRecord[];
+    planet: UniversePlanetSummary;
+  }> {
+    return request(`/api/universe/planets/${serverId}/join`, {
+      method: 'POST',
+      body: JSON.stringify({ inviteCode }),
+    });
+  },
+  joinUniverseByCode(inviteCode: string): Promise<{
+    server: ServerRecord;
+    channels: ChannelRecord[];
+    planet: UniversePlanetSummary;
+  }> {
+    return request('/api/universe/join-by-code', {
+      method: 'POST',
+      body: JSON.stringify({ inviteCode }),
+    });
+  },
+
+  // PHASE 2 — FRIEND CONSTELLATION
+  getConstellation(): Promise<ConstellationSnapshot> {
+    return request('/api/constellation');
+  },
+  updateConstellationPrefs(payload: Partial<ConstellationPrefs>): Promise<{ prefs: ConstellationPrefs }> {
+    return request('/api/constellation/preferences', { method: 'PUT', body: JSON.stringify(payload) });
+  },
+
+  // PHASE 3 — MEMORY CAPSULE
+  getMemoryCapsules(): Promise<{ capsules: PublicMemoryCapsule[] }> {
+    return request('/api/capsules');
+  },
+  createMemoryCapsule(payload: {
+    title: string;
+    description?: string;
+    content?: string;
+    attachments?: Array<{ url: string; name: string; mimeType: string; sizeBytes: number }>;
+    visibility: MemoryCapsuleVisibility;
+    recipientIds?: string[];
+    unlockAt: string;
+  }): Promise<{ capsule: PublicMemoryCapsule }> {
+    return request('/api/capsules', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  deleteMemoryCapsule(capsuleId: string): Promise<{ deleted: boolean; capsuleId: string }> {
+    return request(`/api/capsules/${capsuleId}`, { method: 'DELETE' });
+  },
+
+  // PHASE 4 — DIGITAL TRADING CARDS
+  getTradingCardsCatalog(): Promise<{
+    cards: Array<TradingCardDefinition & { ownedCount: number; isAvailableNow: boolean }>;
+    totalActiveCards: number;
+    uniqueCollectedCount: number;
+  }> {
+    return request('/api/cards/catalog');
+  },
+  getMyTradingCardCollection(): Promise<{
+    collection: PopulatedOwnedTradingCard[];
+    featuredCardIds: string[];
+    trades: CardTradeRecord[];
+    history: CardTradeHistoryRecord[];
+  }> {
+    return request('/api/cards/collection');
+  },
+  getFriendTradableCards(friendId: string): Promise<{
+    friend: PublicUser;
+    cards: PopulatedOwnedTradingCard[];
+  }> {
+    return request(`/api/cards/friends/${friendId}`);
+  },
+  claimTradingCard(cardId: string): Promise<{ ownedCard: PopulatedOwnedTradingCard }> {
+    return request(`/api/cards/${cardId}/claim`, { method: 'POST' });
+  },
+  setFeaturedTradingCards(cardIds: string[]): Promise<{ featuredCardIds: string[]; user: PublicUser }> {
+    return request('/api/cards/featured', { method: 'PUT', body: JSON.stringify({ cardIds }) });
+  },
+  createCardTrade(payload: {
+    recipientId: string;
+    offeredUserCardIds: string[];
+    requestedUserCardIds: string[];
+    note?: string;
+  }): Promise<{ trade: CardTradeRecord }> {
+    return request('/api/cards/trades', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  respondCardTrade(
+    tradeId: string,
+    action: 'confirm' | 'reject' | 'cancel'
+  ): Promise<{ trade: CardTradeRecord; historyEntry?: CardTradeHistoryRecord }> {
+    return request(`/api/cards/trades/${tradeId}/respond`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    });
+  },
+  getOwnerTradingCards(): Promise<{
+    cards: TradingCardDefinition[];
+    totalMintedInstances: number;
+    totalTradesCompleted: number;
+  }> {
+    return request('/api/owner/cards');
+  },
+  createOwnerTradingCard(payload: {
+    title: string;
+    subtitle?: string;
+    description?: string;
+    code?: string;
+    category: TradingCardCategory;
+    rarity: TradingCardRarity;
+    glyph?: string;
+    motif?: string;
+    primaryColor?: string;
+    secondaryColor?: string;
+    accentColor?: string;
+    maxSupply?: number | null;
+    releaseStartsAt?: string | null;
+    releaseEndsAt?: string | null;
+    claimable?: boolean;
+    tradable?: boolean;
+    active?: boolean;
+  }): Promise<{ card: TradingCardDefinition }> {
+    return request('/api/owner/cards', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  updateOwnerTradingCard(
+    cardId: string,
+    payload: Partial<TradingCardDefinition>
+  ): Promise<{ card: TradingCardDefinition }> {
+    return request(`/api/owner/cards/${cardId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+  distributeOwnerTradingCard(
+    cardId: string,
+    target: string
+  ): Promise<{ granted: PopulatedOwnedTradingCard; targetUser: PublicUser }> {
+    return request(`/api/owner/cards/${cardId}/distribute`, {
+      method: 'POST',
+      body: JSON.stringify({ target }),
+    });
+  },
 };
 
-export type { MessagePoll };
+export type { MessagePoll, MemoryCapsuleAttachment };

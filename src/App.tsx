@@ -3,6 +3,7 @@ import {
   BadgeCheck,
   Bell,
   Bot,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronRight,
@@ -15,6 +16,7 @@ import {
   History,
   Home,
   KeyRound,
+  Layers,
   LifeBuoy,
   Loader2,
   Lock,
@@ -22,6 +24,7 @@ import {
   Menu,
   Mic,
   MoreHorizontal,
+  Orbit,
   PhoneOff,
   Plus,
   Rocket,
@@ -45,6 +48,7 @@ import { CallOverlay, type ActiveCallSession } from './components/CallOverlay';
 import { ChannelModal } from './components/ChannelModal';
 import { ChatViewport, type ForwardDestination } from './components/ChatViewport';
 import { CommunityHub } from './components/CommunityHub';
+import { ConstellationView } from './components/ConstellationView';
 import { DecorationBadgeChip } from './components/DecorationRenderer';
 import { DiscoverServersView } from './components/DiscoverServersView';
 import { DownloadAppView } from './components/DownloadAppView';
@@ -53,6 +57,7 @@ import { EmergencyAlertBanner } from './components/EmergencyAlertBanner';
 import { FriendsView } from './components/FriendsView';
 import { GroupDmModal } from './components/GroupDmModal';
 import { HomeView } from './components/HomeView';
+import { MemoryCapsuleView } from './components/MemoryCapsuleView';
 import { NexoraAiDrawer } from './components/NexoraAiDrawer';
 import { OwnerDashboard } from './components/OwnerDashboard';
 import { PremiumStore } from './components/PremiumStore';
@@ -62,6 +67,8 @@ import { ServerStudioModal } from './components/ServerStudioModal';
 import { StoryViewerModal } from './components/StoryViewerModal';
 import { SupportCenter } from './components/SupportCenter';
 import { TopupView } from './components/TopupView';
+import { TradingCardsView } from './components/TradingCardsView';
+import { UniverseView } from './components/UniverseView';
 import { UserPopover } from './components/UserPopover';
 import { WalletView } from './components/WalletView';
 import {
@@ -376,9 +383,39 @@ export default function App() {
   );
 
   const nonChatSpaces = useMemo(
-    () => new Set(['home', 'discover', 'edu_ai', 'download', 'hub', 'store', 'topup', 'wallet', 'support', 'owner']),
+    () =>
+      new Set([
+        'home',
+        'discover',
+        'universe',
+        'constellation',
+        'capsules',
+        'cards',
+        'edu_ai',
+        'download',
+        'hub',
+        'store',
+        'topup',
+        'wallet',
+        'support',
+        'owner',
+      ]),
     []
   );
+
+  const acceptedFriends = useMemo(() => {
+    if (!currentUser) return [] as PublicUser[];
+    const blockedSet = new Set(blockedUserIds);
+    const out: PublicUser[] = [];
+    for (const f of friendships) {
+      if (f.status !== 'accepted') continue;
+      const otherId = f.requesterId === currentUser.id ? f.recipientId : f.requesterId;
+      if (blockedSet.has(otherId)) continue;
+      const u = usersMap.get(otherId);
+      if (u && !out.some((x) => x.id === u.id)) out.push(u);
+    }
+    return out;
+  }, [currentUser, friendships, usersMap, blockedUserIds]);
 
   const activeServer = useMemo(
     () => (nonChatSpaces.has(activeSpace) ? undefined : servers.find((s) => s.id === activeSpace)),
@@ -1262,6 +1299,22 @@ export default function App() {
           );
           break;
         }
+        case 'capsule:unlocked': {
+          pushToast(
+            `Memory Capsule Unlocked`,
+            `"${event.title}" is now open to view.`,
+            () => safeNavigate(() => setActiveSpace('capsules'))
+          );
+          break;
+        }
+        case 'cards:trade_updated': {
+          pushToast(
+            `Card Trade ${event.trade.status}`,
+            `${event.trade.requesterUsername} ↔ ${event.trade.recipientUsername}`,
+            () => safeNavigate(() => setActiveSpace('cards'))
+          );
+          break;
+        }
       }
     }
 
@@ -1843,6 +1896,82 @@ export default function App() {
             }`}
           >
             <Compass className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              safeNavigate(() => {
+                setActiveSpace('universe');
+                setMobileNavOpen(false);
+              })
+            }
+            title="NEXORA Universe"
+            aria-label="NEXORA Universe"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'universe'
+                ? 'rounded-xl bg-gradient-to-br from-[#6D5DF6] to-[#22D3EE] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-violet-300 hover:text-white hover:border-violet-400/50'
+            }`}
+          >
+            <Orbit className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              safeNavigate(() => {
+                setActiveSpace('constellation');
+                setMobileNavOpen(false);
+              })
+            }
+            title="Friend Constellation"
+            aria-label="Friend Constellation"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'constellation'
+                ? 'rounded-xl bg-gradient-to-br from-[#3B82F6] to-[#22D3EE] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-cyan-300 hover:text-white hover:border-cyan-400/50'
+            }`}
+          >
+            <Sparkles className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              safeNavigate(() => {
+                setActiveSpace('capsules');
+                setMobileNavOpen(false);
+              })
+            }
+            title="Memory Capsule"
+            aria-label="Memory Capsule"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'capsules'
+                ? 'rounded-xl bg-gradient-to-br from-[#6D5DF6] to-[#3B82F6] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-indigo-300 hover:text-white hover:border-indigo-400/50'
+            }`}
+          >
+            <CalendarClock className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              safeNavigate(() => {
+                setActiveSpace('cards');
+                setMobileNavOpen(false);
+              })
+            }
+            title="Digital Trading Cards"
+            aria-label="Digital Trading Cards"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'cards'
+                ? 'rounded-xl bg-gradient-to-br from-[#6D5DF6] to-[#22D3EE] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-amber-300 hover:text-white hover:border-amber-400/50'
+            }`}
+          >
+            <Layers className="w-4 h-4" />
           </button>
 
           <button
@@ -2776,6 +2905,61 @@ export default function App() {
           }}
           onOpenServer={(serverId) => handleSelectServer(serverId)}
         />
+      ) : activeSpace === 'universe' ? (
+        <UniverseView
+          currentUser={currentUser}
+          users={users}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onEnteredServer={(srv) => handleSelectServer(srv.id)}
+          onRefreshWorkspace={async () => {
+            await loadWorkspace();
+          }}
+        />
+      ) : activeSpace === 'constellation' ? (
+        <ConstellationView
+          currentUser={currentUser}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onInspectUser={(u) => setInspectedUser(u)}
+          onStartDm={(targetUser) => {
+            void api.openDm(targetUser.id).then((res) => {
+              setUsers((prev) =>
+                prev.some((u) => u.id === targetUser.id) ? prev : [...prev, targetUser]
+              );
+              setDmThreads((prev) =>
+                prev.some((t) => t.id === res.thread.id) ? prev : [...prev, res.thread]
+              );
+              setActiveSpace('home');
+              setActiveHomeTarget(res.thread.id);
+            });
+          }}
+          onStartCall={(targetUser, mediaMode) => {
+            void api.openDm(targetUser.id).then((res) => {
+              setDmThreads((prev) =>
+                prev.some((t) => t.id === res.thread.id) ? prev : [...prev, res.thread]
+              );
+              startCall('dm', res.thread.id, targetUser.username, mediaMode);
+            });
+          }}
+          onAddFriendNavigate={() =>
+            safeNavigate(() => {
+              setActiveSpace('home');
+              setActiveHomeTarget('friends');
+            })
+          }
+        />
+      ) : activeSpace === 'capsules' ? (
+        <MemoryCapsuleView
+          currentUser={currentUser}
+          acceptedFriends={acceptedFriends}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      ) : activeSpace === 'cards' ? (
+        <TradingCardsView
+          currentUser={currentUser}
+          acceptedFriends={acceptedFriends}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onUserUpdated={(u) => setCurrentUser(u)}
+        />
       ) : activeSpace === 'edu_ai' ? (
         <EduAiView />
       ) : activeSpace === 'download' ? (
@@ -3154,6 +3338,50 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
             className="w-full rounded-t-2xl bg-[#18191D] border-t border-white/10 p-4 pb-6 grid grid-cols-2 gap-2.5 max-h-[75vh] overflow-y-auto"
           >
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                safeNavigate(() => setActiveSpace('universe'));
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <Orbit className="w-4 h-4 text-violet-300" />
+              <span>NEXORA Universe</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                safeNavigate(() => setActiveSpace('constellation'));
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4 text-cyan-300" />
+              <span>Constellation</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                safeNavigate(() => setActiveSpace('capsules'));
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <CalendarClock className="w-4 h-4 text-indigo-300" />
+              <span>Memory Capsule</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                safeNavigate(() => setActiveSpace('cards'));
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <Layers className="w-4 h-4 text-amber-300" />
+              <span>Trading Cards</span>
+            </button>
             <button
               type="button"
               onClick={() => {

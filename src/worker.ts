@@ -8,6 +8,7 @@ import { handleCommunityRoutes } from './shared/nexoraRoutesCommunity.ts';
 import { handleCoreRoutes } from './shared/nexoraRoutesCore.ts';
 import { handleExtendedRoutes } from './shared/nexoraRoutesExtended.ts';
 import { handleTopupRoutes } from './shared/nexoraRoutesTopup.ts';
+import { handleVirtualRoutes } from './shared/nexoraRoutesVirtual.ts';
 import {
   handleUserDisconnect,
   handleWebSocketMessage,
@@ -617,14 +618,21 @@ export class NexoraStoreDO {
     if (!out) {
       out = await handleTopupRoutes(nReq, adapter);
     }
+    if (!out) {
+      out = await handleVirtualRoutes(nReq, adapter);
+    }
 
-    // Ensure DO alarm checks upcoming scheduled messages
-    const hasPendingScheduled = this.db!.scheduledMessages.some((s) => s.status === 'scheduled');
-    if (hasPendingScheduled && this.ctx.storage.setAlarm) {
-      const nextDue = this.db!.scheduledMessages
+    // Ensure DO alarm checks upcoming scheduled messages & locked memory capsules
+    const upcomingTimes: number[] = [
+      ...this.db!.scheduledMessages
         .filter((s) => s.status === 'scheduled')
-        .map((s) => new Date(s.deliverAt).getTime())
-        .sort((a, b) => a - b)[0];
+        .map((s) => new Date(s.deliverAt).getTime()),
+      ...(this.db!.memoryCapsules || [])
+        .filter((c) => !c.unlockedNotifiedAt)
+        .map((c) => new Date(c.unlockAt).getTime()),
+    ];
+    if (upcomingTimes.length > 0 && this.ctx.storage.setAlarm) {
+      const nextDue = upcomingTimes.sort((a, b) => a - b)[0];
       if (nextDue) {
         await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, nextDue));
       }

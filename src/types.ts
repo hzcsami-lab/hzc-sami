@@ -3,6 +3,10 @@ export type PresenceStatus = 'online' | 'idle' | 'dnd' | 'offline';
 export type WorkspaceSpace =
   | 'home'
   | 'discover'
+  | 'universe'
+  | 'constellation'
+  | 'capsules'
+  | 'cards'
   | 'edu_ai'
   | 'download'
   | 'hub'
@@ -237,6 +241,7 @@ export interface PublicUser {
   isVerifiedOwner: boolean;
   entitlements: PremiumFeatureKey[];
   ownedStoreItemIds: string[];
+  featuredCardIds?: string[];
   statusPreference: PresenceStatus;
   effectiveStatus: PresenceStatus;
   createdAt: string;
@@ -391,7 +396,18 @@ export interface PasswordResetTokenRecord {
 export interface NotificationRecord {
   id: string;
   userId: string;
-  kind: 'friend_request' | 'dm' | 'mention' | 'payment' | 'support' | 'rank' | 'emergency' | 'system' | 'call';
+  kind:
+    | 'friend_request'
+    | 'dm'
+    | 'mention'
+    | 'payment'
+    | 'support'
+    | 'rank'
+    | 'emergency'
+    | 'system'
+    | 'call'
+    | 'capsule'
+    | 'card_trade';
   title: string;
   body: string;
   read: boolean;
@@ -564,6 +580,11 @@ export interface ServerRecord {
   serverDecoration?: string | null;
   boostCount: number;
   boostLevel: 0 | 1 | 2 | 3;
+  planetTheme?: string;
+  planetIcon?: string;
+  planetBackdrop?: string;
+  planetOrbitStyle?: 'ringed' | 'binary' | 'nebula' | 'pulsar';
+  planetModeratorIds?: string[];
   createdAt: string;
 }
 
@@ -892,7 +913,9 @@ export interface AuditLogRecord {
     | 'rank'
     | 'apk'
     | 'emergency'
-    | 'balance';
+    | 'balance'
+    | 'universe'
+    | 'trading_card';
   targetId: string;
   targetLabel: string;
   details: string;
@@ -990,7 +1013,10 @@ export type WsServerEvent =
   | { type: 'story:created'; story: PublicProfileStory }
   | { type: 'story:deleted'; storyId: string; userId: string }
   | { type: 'custom_assets:updated'; customEmojis: CustomEmojiRecord[]; customStickers: CustomStickerRecord[] }
-  | { type: 'xp:level_up'; level: number; xp: number; unlockedAchievements: AchievementRecord[] };
+  | { type: 'xp:level_up'; level: number; xp: number; unlockedAchievements: AchievementRecord[] }
+  | { type: 'capsule:unlocked'; capsuleId: string; title: string; creatorUsername: string }
+  | { type: 'cards:trade_updated'; trade: CardTradeRecord }
+  | { type: 'cards:collection_updated'; userId: string };
 
 // =========================================================================
 // NEXORA TOPUP (FREE FIRE DIAMOND & VOUCHER MARKETPLACE)
@@ -1100,4 +1126,194 @@ export interface TopupSupplierPublicConfig {
   hasApiKey: boolean;
   updatedAt?: string;
   updatedBy?: string;
+}
+
+// =========================================================================
+// PHASE 1 — NEXORA UNIVERSE
+// =========================================================================
+export type PlanetOrbitStyle = 'ringed' | 'binary' | 'nebula' | 'pulsar';
+
+export interface UniversePlanetSummary {
+  server: ServerRecord;
+  ownerUsername: string;
+  memberCount: number;
+  onlineCount: number;
+  recentMessageCount24h: number;
+  isMember: boolean;
+  canCustomize: boolean;
+  isOwner: boolean;
+  isModerator: boolean;
+  planetTheme: string;
+  planetIcon: string;
+  planetBackdrop: string;
+  planetOrbitStyle: PlanetOrbitStyle;
+  planetModeratorIds: string[];
+}
+
+// =========================================================================
+// PHASE 2 — FRIEND CONSTELLATION
+// =========================================================================
+export type ConstellationThemeId =
+  | 'nebula_violet'
+  | 'deep_azure'
+  | 'solar_gold'
+  | 'polar_cyan';
+
+export interface ConstellationPrefs {
+  theme: ConstellationThemeId;
+  showLines: boolean;
+  starSize: 'compact' | 'standard' | 'large';
+}
+
+export interface ConstellationFriendNode {
+  user: PublicUser;
+  friendshipId: string;
+  connectedSince: string;
+  angleDeg: number;
+  distanceRatio: number;
+}
+
+export interface ConstellationSnapshot {
+  centerUser: PublicUser;
+  friends: ConstellationFriendNode[];
+  prefs: ConstellationPrefs;
+}
+
+// =========================================================================
+// PHASE 3 — MEMORY CAPSULE
+// =========================================================================
+export type MemoryCapsuleVisibility = 'private' | 'shared';
+
+export interface MemoryCapsuleAttachment {
+  id: string;
+  url: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  mediaType: 'image' | 'video';
+}
+
+export interface MemoryCapsuleRecord {
+  id: string;
+  creatorId: string;
+  title: string;
+  description: string;
+  content: string;
+  attachments: MemoryCapsuleAttachment[];
+  visibility: MemoryCapsuleVisibility;
+  recipientIds: string[];
+  unlockAt: string;
+  createdAt: string;
+  unlockedNotifiedAt: string | null;
+}
+
+export interface PublicMemoryCapsule {
+  id: string;
+  creatorId: string;
+  creatorUsername: string;
+  creatorAvatarUrl: string;
+  creatorNexoraId: string;
+  title: string;
+  description: string;
+  visibility: MemoryCapsuleVisibility;
+  recipients: { id: string; username: string; avatarUrl: string; nexoraId: string }[];
+  unlockAt: string;
+  createdAt: string;
+  isLocked: boolean;
+  attachmentCount: number;
+  hasTextContent: boolean;
+  content: string | null;
+  attachments: MemoryCapsuleAttachment[];
+}
+
+// =========================================================================
+// PHASE 4 — DIGITAL TRADING CARDS
+// =========================================================================
+export type TradingCardCategory =
+  | 'member'
+  | 'achievement'
+  | 'event'
+  | 'seasonal'
+  | 'special_edition'
+  | 'community';
+
+export type TradingCardRarity =
+  | 'common'
+  | 'rare'
+  | 'epic'
+  | 'legendary'
+  | 'exclusive';
+
+export interface TradingCardDefinition {
+  id: string;
+  code: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  category: TradingCardCategory;
+  rarity: TradingCardRarity;
+  motif: string;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  glyph: string;
+  active: boolean;
+  tradable: boolean;
+  claimable: boolean;
+  maxSupply: number | null;
+  claimedCount: number;
+  releaseStartsAt: string | null;
+  releaseEndsAt: string | null;
+  createdByUserId?: string;
+  createdAt: string;
+}
+
+export interface OwnedTradingCard {
+  id: string;
+  cardId: string;
+  ownerUserId: string;
+  serialNumber: number;
+  acquiredVia: 'claim' | 'owner_grant' | 'trade' | 'starter';
+  acquiredFromUserId?: string | null;
+  acquiredAt: string;
+  lockedInTradeId?: string | null;
+}
+
+export interface PopulatedOwnedTradingCard extends OwnedTradingCard {
+  definition: TradingCardDefinition;
+}
+
+export type CardTradeStatus = 'PENDING' | 'COMPLETED' | 'REJECTED' | 'CANCELLED';
+
+export interface CardTradeRecord {
+  id: string;
+  requesterId: string;
+  requesterUsername: string;
+  requesterAvatarUrl: string;
+  recipientId: string;
+  recipientUsername: string;
+  recipientAvatarUrl: string;
+  offeredUserCardIds: string[];
+  requestedUserCardIds: string[];
+  offeredCardSummaries: { userCardId: string; cardId: string; title: string; rarity: TradingCardRarity; serialNumber: number }[];
+  requestedCardSummaries: { userCardId: string; cardId: string; title: string; rarity: TradingCardRarity; serialNumber: number }[];
+  requesterConfirmed: boolean;
+  recipientConfirmed: boolean;
+  status: CardTradeStatus;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+export interface CardTradeHistoryRecord {
+  id: string;
+  tradeId: string;
+  requesterId: string;
+  requesterUsername: string;
+  recipientId: string;
+  recipientUsername: string;
+  offeredCards: { userCardId: string; cardId: string; title: string; rarity: TradingCardRarity; serialNumber: number }[];
+  requestedCards: { userCardId: string; cardId: string; title: string; rarity: TradingCardRarity; serialNumber: number }[];
+  completedAt: string;
 }

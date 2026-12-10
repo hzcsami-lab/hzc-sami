@@ -8,10 +8,13 @@ import type {
   BkashPaymentOrder,
   BookmarkRecord,
   CallHistoryRecord,
+  CardTradeHistoryRecord,
+  CardTradeRecord,
   ChannelCategoryRecord,
   ChannelRecord,
   ChatThemeId,
   CommunityEventRecord,
+  ConstellationPrefs,
   CopyrightComplaintRecord,
   CustomEmojiRecord,
   CustomStickerRecord,
@@ -24,11 +27,13 @@ import type {
   GroupDmRecord,
   LoginHistoryRecord,
   MarketplaceItemRecord,
+  MemoryCapsuleRecord,
   MessageRecord,
   NameEffectId,
   NitroTier,
   NotificationPrefs,
   NotificationRecord,
+  OwnedTradingCard,
   PasswordResetTokenRecord,
   PlatformRole,
   PremiumFeatureKey,
@@ -56,6 +61,7 @@ import type {
   TopupPackageRecord,
   TopupPaymentVerificationLog,
   TopupSupplierPublicConfig,
+  TradingCardDefinition,
   UserReportRecord,
   UserSessionRecord,
   UserStats,
@@ -63,6 +69,12 @@ import type {
 } from '../types.ts';
 import { DEFAULT_STORE_PRODUCTS } from './storeCatalog.ts';
 import { DEFAULT_TOPUP_PACKAGES } from './topupCatalog.ts';
+import {
+  DEFAULT_CONSTELLATION_PREFS,
+  DEFAULT_TRADING_CARDS,
+  PLANET_ICONS,
+  PLANET_THEMES,
+} from './cardCatalog.ts';
 import { findBuiltInDecoration, getAllBuiltInDecorations } from './decorationCatalog.ts';
 
 export const ALL_PREMIUM_FEATURES: PremiumFeatureKey[] = [
@@ -317,6 +329,7 @@ export interface StoredUser {
   platformRole: PlatformRole;
   entitlements: PremiumFeatureKey[];
   ownedStoreItemIds: string[];
+  featuredCardIds?: string[];
   statusPreference: PresenceStatus;
   createdAt: string;
 }
@@ -381,6 +394,12 @@ export interface DatabaseSchema {
   topupOrders: TopupOrderRecord[];
   topupPaymentLogs: TopupPaymentVerificationLog[];
   topupSupplierConfig: StoredTopupSupplierConfig;
+  constellationPrefsByUser: Record<string, ConstellationPrefs>;
+  memoryCapsules: MemoryCapsuleRecord[];
+  tradingCards: TradingCardDefinition[];
+  userTradingCards: OwnedTradingCard[];
+  cardTrades: CardTradeRecord[];
+  cardTradeHistory: CardTradeHistoryRecord[];
 }
 
 export interface StoredTopupSupplierConfig {
@@ -488,6 +507,12 @@ export function createDefaultDb(): DatabaseSchema {
     topupOrders: [],
     topupPaymentLogs: [],
     topupSupplierConfig: createDefaultTopupSupplierConfig(),
+    constellationPrefsByUser: {},
+    memoryCapsules: [],
+    tradingCards: DEFAULT_TRADING_CARDS.map((c) => ({ ...c })),
+    userTradingCards: [],
+    cardTrades: [],
+    cardTradeHistory: [],
   };
 }
 
@@ -706,6 +731,7 @@ export function toPublicUser(
     isVerifiedOwner: verifiedOwner,
     entitlements: computeEffectiveEntitlements(db, user),
     ownedStoreItemIds: user.ownedStoreItemIds ?? [],
+    featuredCardIds: Array.isArray(user.featuredCardIds) ? user.featuredCardIds.slice(0, 4) : [],
     statusPreference: user.statusPreference,
     effectiveStatus,
     createdAt: user.createdAt,
@@ -955,6 +981,18 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
       raw.topupSupplierConfig && typeof raw.topupSupplierConfig === 'object'
         ? { ...createDefaultTopupSupplierConfig(), ...raw.topupSupplierConfig }
         : createDefaultTopupSupplierConfig(),
+    constellationPrefsByUser:
+      raw.constellationPrefsByUser && typeof raw.constellationPrefsByUser === 'object'
+        ? raw.constellationPrefsByUser
+        : {},
+    memoryCapsules: Array.isArray(raw.memoryCapsules) ? raw.memoryCapsules : [],
+    tradingCards:
+      Array.isArray(raw.tradingCards) && raw.tradingCards.length > 0
+        ? raw.tradingCards
+        : DEFAULT_TRADING_CARDS.map((c) => ({ ...c })),
+    userTradingCards: Array.isArray(raw.userTradingCards) ? raw.userTradingCards : [],
+    cardTrades: Array.isArray(raw.cardTrades) ? raw.cardTrades : [],
+    cardTradeHistory: Array.isArray(raw.cardTradeHistory) ? raw.cardTradeHistory : [],
   };
 
   // Ensure all default ranks exist
@@ -978,6 +1016,14 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
   for (const pkg of DEFAULT_TOPUP_PACKAGES) {
     if (!existingTopupPkgIds.has(pkg.id)) {
       db.topupPackages.push({ ...pkg });
+    }
+  }
+
+  // Ensure starter official trading cards exist without mutating any customized/existing card records
+  const existingCardIds = new Set(db.tradingCards.map((c) => c.id));
+  for (const card of DEFAULT_TRADING_CARDS) {
+    if (!existingCardIds.has(card.id)) {
+      db.tradingCards.push({ ...card });
     }
   }
 
@@ -1047,6 +1093,16 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
     if (!Array.isArray(srv.rules)) srv.rules = [];
     if (!Array.isArray(srv.acceptedRulesUserIds)) srv.acceptedRulesUserIds = [];
     if (!srv.verificationLevel) srv.verificationLevel = srv.verifiedBadge ? 'verified' : 'none';
+    if (!srv.planetTheme) {
+      const idx = Math.abs(srv.name.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0)) % PLANET_THEMES.length;
+      srv.planetTheme = PLANET_THEMES[idx].id;
+    }
+    if (!srv.planetIcon) {
+      const idx = Math.abs(srv.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0)) % PLANET_ICONS.length;
+      srv.planetIcon = PLANET_ICONS[idx];
+    }
+    if (!srv.planetOrbitStyle) srv.planetOrbitStyle = 'ringed';
+    if (!Array.isArray(srv.planetModeratorIds)) srv.planetModeratorIds = [];
     // Ensure default Member role exists
     if (!db.serverRoles.some((r) => r.serverId === srv.id)) {
       db.serverRoles.push({
@@ -1059,6 +1115,13 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
         isDefault: true,
         createdAt: srv.createdAt,
       });
+    }
+  }
+
+  for (const u of db.users) {
+    if (!Array.isArray(u.featuredCardIds)) u.featuredCardIds = [];
+    if (!db.constellationPrefsByUser[u.id]) {
+      db.constellationPrefsByUser[u.id] = { ...DEFAULT_CONSTELLATION_PREFS };
     }
   }
 

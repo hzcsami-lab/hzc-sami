@@ -339,6 +339,43 @@ export async function processDueScheduledAndTempItems(adapter: NexoraRuntimeAdap
     mutated = true;
   }
 
+  // Unlock due Memory Capsules and notify creator + shared recipients idempotently
+  for (const cap of db.memoryCapsules || []) {
+    if (cap.unlockedNotifiedAt) continue;
+    if (new Date(cap.unlockAt).getTime() <= now) {
+      cap.unlockedNotifiedAt = new Date().toISOString();
+      const creator = db.users.find((u) => u.id === cap.creatorId);
+      const creatorName = creator?.username || 'A friend';
+      const targetUserIds = new Set<string>([cap.creatorId]);
+      if (cap.visibility === 'shared') {
+        for (const rid of cap.recipientIds || []) {
+          const creatorBlocked = (db.userBlocks[cap.creatorId] || []).includes(rid);
+          const recipientBlocked = (db.userBlocks[rid] || []).includes(cap.creatorId);
+          if (!creatorBlocked && !recipientBlocked) {
+            targetUserIds.add(rid);
+          }
+        }
+      }
+      createUserNotification(db, adapter, targetUserIds, {
+        kind: 'capsule',
+        title: `Memory Capsule Unlocked: ${cap.title}`,
+        body:
+          cap.visibility === 'shared'
+            ? `${creatorName}'s time-locked Memory Capsule is now open to view.`
+            : 'Your personal Memory Capsule is now unlocked and ready to view.',
+        linkSpace: 'capsules',
+        linkTargetId: cap.id,
+      });
+      adapter.broadcastToUsers(targetUserIds, {
+        type: 'capsule:unlocked',
+        capsuleId: cap.id,
+        title: cap.title,
+        creatorUsername: creatorName,
+      });
+      mutated = true;
+    }
+  }
+
   if (mutated) {
     await adapter.saveDb(db);
   }

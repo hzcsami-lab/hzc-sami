@@ -66,16 +66,21 @@ import type {
   TopupPackageRecord,
   TopupPaymentVerificationLog,
   TopupSupplierPublicConfig,
+  TradingCardCategory,
+  TradingCardDefinition,
+  TradingCardRarity,
   UserReportRecord,
 } from '../types';
 import { Avatar, RankBadges } from './Avatar';
 import { StoreItemThumbnail } from './DecorationRenderer';
+import { TradingCardGraphic } from './TradingCardGraphic';
 
 type OwnerTab =
   | 'servers'
   | 'roles'
   | 'ranks'
   | 'decorations'
+  | 'cards'
   | 'topup'
   | 'bkash'
   | 'marketplace'
@@ -253,6 +258,18 @@ export function OwnerDashboard({
   } | null>(null);
   const [topupOrderFilter, setTopupOrderFilter] = useState<'ALL' | TopupOrderStatus>('ALL');
   const [topupPkgCategoryFilter, setTopupPkgCategoryFilter] = useState<'all' | TopupCategoryId>('all');
+
+  // Trading Cards Owner Management state
+  const [ownerCards, setOwnerCards] = useState<TradingCardDefinition[]>([]);
+  const [cardTitle, setCardTitle] = useState('');
+  const [cardSubtitle, setCardSubtitle] = useState('Official Edition');
+  const [cardDesc, setCardDesc] = useState('');
+  const [cardCat, setCardCat] = useState<TradingCardCategory>('special_edition');
+  const [cardRarity, setCardRarity] = useState<TradingCardRarity>('epic');
+  const [cardGlyph, setCardGlyph] = useState('💎');
+  const [cardMaxSupply, setCardMaxSupply] = useState('');
+  const [cardClaimable, setCardClaimable] = useState(true);
+  const [cardDistTargets, setCardDistTargets] = useState<Record<string, string>>({});
   const [topupPkgSearch, setTopupPkgSearch] = useState('');
   const [topupRejectReasonMap, setTopupRejectReasonMap] = useState<Record<string, string>>({});
   const [topupFulfillModalOrder, setTopupFulfillModalOrder] = useState<TopupOrderRecord | null>(null);
@@ -331,7 +348,7 @@ export function OwnerDashboard({
       setTopupSupAutoDispatch(topRes.supplierConfig.autoSubmitOnApproval);
 
       if (statusInfo.canManageRoles) {
-        const [usrRes, payRes, depRes, rnkRes, apkRes, emgRes, catRes] = await Promise.all([
+        const [usrRes, payRes, depRes, rnkRes, apkRes, emgRes, catRes, crdRes] = await Promise.all([
           api.getOwnerUsers(),
           api.getOwnerPayments(),
           api.getOwnerDeposits(),
@@ -339,6 +356,7 @@ export function OwnerDashboard({
           api.getLatestApk(),
           api.getOwnerEmergencyAlerts(),
           api.getStoreCatalog(),
+          api.getOwnerTradingCards(),
         ]);
         setUsers(usrRes.users);
         setBkashOrders(payRes.orders);
@@ -348,6 +366,7 @@ export function OwnerDashboard({
         setApkRelease(apkRes.apkRelease);
         setEmergencyAlerts(emgRes.alerts);
         setStoreProducts(catRes.products);
+        setOwnerCards(crdRes.cards);
       }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Unable to load dashboard data.');
@@ -1185,6 +1204,7 @@ export function OwnerDashboard({
             { id: 'roles', label: 'Users & Roles', icon: Users },
             { id: 'ranks', label: `Ranks (${localRanks.length})`, icon: Award },
             { id: 'decorations', label: `Decorations (${storeProducts.length})`, icon: Sparkles },
+            { id: 'cards', label: `Trading Cards (${ownerCards.length})`, icon: Award },
             {
               id: 'topup',
               label: `NEXORA TOPUP (${topupStats?.awaitingVerification ?? 0})`,
@@ -3358,6 +3378,216 @@ export function OwnerDashboard({
             </div>
           );
         })()}
+
+        {/* Trading Cards Tab */}
+        {activeTab === 'cards' && statusInfo.canManageRoles && (
+          <div className="space-y-5">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setActionBusyId('card-create');
+                setBannerError(null);
+                try {
+                  const res = await api.createOwnerTradingCard({
+                    title: cardTitle.trim(),
+                    subtitle: cardSubtitle.trim(),
+                    description: cardDesc.trim(),
+                    category: cardCat,
+                    rarity: cardRarity,
+                    glyph: cardGlyph.trim() || '💎',
+                    maxSupply: cardMaxSupply.trim() ? Number(cardMaxSupply) : null,
+                    claimable: cardClaimable,
+                    tradable: true,
+                    active: true,
+                  });
+                  setOwnerCards((prev) => [res.card, ...prev]);
+                  setCardTitle('');
+                  setCardDesc('');
+                  setCardMaxSupply('');
+                  setNotice(`Created official trading card "${res.card.title}".`);
+                } catch (err) {
+                  setBannerError(err instanceof Error ? err.message : 'Failed to create trading card.');
+                } finally {
+                  setActionBusyId(null);
+                }
+              }}
+              className="rounded-xl bg-[#16171B] border border-white/[0.06] p-4 sm:p-5 space-y-3 text-xs"
+            >
+              <div className="font-display font-bold text-sm text-white">
+                Create Official Trading Card
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input
+                  type="text"
+                  required
+                  value={cardTitle}
+                  onChange={(e) => setCardTitle(e.target.value)}
+                  placeholder="Card Title (e.g. Nova Champion)"
+                  className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                />
+                <input
+                  type="text"
+                  value={cardSubtitle}
+                  onChange={(e) => setCardSubtitle(e.target.value)}
+                  placeholder="Subtitle"
+                  className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                />
+                <input
+                  type="text"
+                  value={cardGlyph}
+                  onChange={(e) => setCardGlyph(e.target.value)}
+                  placeholder="Glyph Emoji"
+                  className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                <select
+                  value={cardCat}
+                  onChange={(e) => setCardCat(e.target.value as TradingCardCategory)}
+                  className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                >
+                  <option value="member">Member</option>
+                  <option value="achievement">Achievement</option>
+                  <option value="event">Event</option>
+                  <option value="seasonal">Seasonal</option>
+                  <option value="special_edition">Special Edition</option>
+                  <option value="community">Community</option>
+                </select>
+                <select
+                  value={cardRarity}
+                  onChange={(e) => setCardRarity(e.target.value as TradingCardRarity)}
+                  className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                >
+                  <option value="common">Common</option>
+                  <option value="rare">Rare</option>
+                  <option value="epic">Epic</option>
+                  <option value="legendary">Legendary</option>
+                  <option value="exclusive">Exclusive</option>
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  value={cardMaxSupply}
+                  onChange={(e) => setCardMaxSupply(e.target.value)}
+                  placeholder="Max supply (optional)"
+                  className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white font-mono-tabular"
+                />
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cardClaimable}
+                    onChange={(e) => setCardClaimable(e.target.checked)}
+                    className="accent-cyan-400"
+                  />
+                  <span>Public Claimable</span>
+                </label>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="text"
+                  value={cardDesc}
+                  onChange={(e) => setCardDesc(e.target.value)}
+                  placeholder="Card description..."
+                  className="flex-1 px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={actionBusyId === 'card-create'}
+                  className="px-4 py-2 rounded-lg bg-gradient-to-r from-[#6D5DF6] to-[#22D3EE] text-white font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {actionBusyId === 'card-create' ? 'Creating...' : 'Create Trading Card'}
+                </button>
+              </div>
+            </form>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {ownerCards.map((card) => (
+                <div
+                  key={card.id}
+                  className={`rounded-xl bg-[#16171B] border p-4 space-y-3 text-xs ${
+                    card.active ? 'border-white/[0.06]' : 'border-rose-500/30 opacity-70'
+                  }`}
+                >
+                  <TradingCardGraphic card={card} />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono-tabular text-zinc-400">
+                      Minted: {card.claimedCount}{card.maxSupply ? `/${card.maxSupply}` : ''}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={actionBusyId === card.id}
+                        onClick={async () => {
+                          setActionBusyId(card.id);
+                          try {
+                            const res = await api.updateOwnerTradingCard(card.id, { active: !card.active });
+                            setOwnerCards((prev) => prev.map((c) => (c.id === card.id ? res.card : c)));
+                          } finally {
+                            setActionBusyId(null);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded bg-[#212329] border border-white/10 text-zinc-200 cursor-pointer"
+                      >
+                        {card.active ? 'Disable' : 'Enable'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={actionBusyId === card.id}
+                        onClick={async () => {
+                          setActionBusyId(card.id);
+                          try {
+                            const res = await api.updateOwnerTradingCard(card.id, { tradable: !card.tradable });
+                            setOwnerCards((prev) => prev.map((c) => (c.id === card.id ? res.card : c)));
+                          } finally {
+                            setActionBusyId(null);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded bg-[#212329] border border-white/10 text-zinc-200 cursor-pointer"
+                      >
+                        {card.tradable ? 'Tradable' : 'Locked'}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex gap-1.5 pt-1 border-t border-white/[0.06]">
+                    <input
+                      type="text"
+                      value={cardDistTargets[card.id] || ''}
+                      onChange={(e) =>
+                        setCardDistTargets((prev) => ({ ...prev, [card.id]: e.target.value }))
+                      }
+                      placeholder="Username or NXR-00001"
+                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#111214] border border-white/10 text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={actionBusyId === `dist-${card.id}`}
+                      onClick={async () => {
+                        const target = (cardDistTargets[card.id] || '').trim();
+                        if (!target) return;
+                        setActionBusyId(`dist-${card.id}`);
+                        setBannerError(null);
+                        try {
+                          const res = await api.distributeOwnerTradingCard(card.id, target);
+                          setCardDistTargets((prev) => ({ ...prev, [card.id]: '' }));
+                          setNotice(`Granted "${card.title}" #${res.granted.serialNumber} to ${res.targetUser.username}.`);
+                          const fresh = await api.getOwnerTradingCards();
+                          setOwnerCards(fresh.cards);
+                        } catch (err) {
+                          setBannerError(err instanceof Error ? err.message : 'Distribution failed.');
+                        } finally {
+                          setActionBusyId(null);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#22D3EE] text-[#09121B] font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Grant
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Audit Logs Tab */}
         {activeTab === 'audit' && (

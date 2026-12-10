@@ -797,6 +797,37 @@ export function HomeView({
                 <span>Wallet</span>
               </button>
             </div>
+
+            <div className="pt-2 border-t border-white/[0.06] grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => onNavigateSpace('universe')}
+                className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-violet-300 font-medium cursor-pointer"
+              >
+                <span>🪐 Universe</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateSpace('constellation')}
+                className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-cyan-300 font-medium cursor-pointer"
+              >
+                <span>✨ Constellation</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateSpace('capsules')}
+                className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-indigo-300 font-medium cursor-pointer"
+              >
+                <span>⏳ Capsules</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateSpace('cards')}
+                className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-amber-300 font-medium cursor-pointer"
+              >
+                <span>🃏 Cards</span>
+              </button>
+            </div>
           </section>
         </div>
       </div>

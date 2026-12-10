@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Ban,
   Check,
@@ -28,6 +28,7 @@ import type {
   PublicUser,
   RankDefinition,
   StoreProductRecord,
+  TradingCardDefinition,
 } from '../types';
 import { Avatar, NameText, RankBadges, STATUS_LABELS } from './Avatar';
 import {
@@ -36,6 +37,7 @@ import {
   ProfileBannerLayer,
   ProfileEffectOverlay,
 } from './DecorationRenderer';
+import { TradingCardGraphic } from './TradingCardGraphic';
 
 interface UserPopoverProps {
   targetUser: PublicUser;
@@ -91,6 +93,34 @@ export function UserPopover({
   const hasStory = userStories.length > 0;
   const hasUnviewedStory = userStories.some((s) => !s.hasViewed);
   const qrMatrix = useMemo(() => generateIdentityMatrix(targetUser.nexoraId, 21), [targetUser.nexoraId]);
+  const [featuredCards, setFeaturedCards] = useState<TradingCardDefinition[]>([]);
+
+  useEffect(() => {
+    const ids = targetUser.featuredCardIds || [];
+    if (ids.length === 0) {
+      setFeaturedCards([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getTradingCardsCatalog()
+      .then((res) => {
+        if (cancelled) return;
+        const map = new Map(res.cards.map((c) => [c.id, c]));
+        const resolved: TradingCardDefinition[] = [];
+        for (const id of ids) {
+          const item = map.get(id);
+          if (item) resolved.push(item);
+        }
+        setFeaturedCards(resolved);
+      })
+      .catch(() => {
+        if (!cancelled) setFeaturedCards([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetUser.featuredCardIds]);
 
   async function handleMessage() {
     setBusy(true);
@@ -371,6 +401,19 @@ export function UserPopover({
               <div className="text-[10px] text-zinc-400">Boosts</div>
             </div>
           </div>
+
+          {featuredCards.length > 0 && (
+            <div className="pt-2 border-t border-white/[0.08] space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                Featured Trading Cards
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {featuredCards.map((card) => (
+                  <TradingCardGraphic key={card.id} card={card} compact />
+                ))}
+              </div>
+            </div>
+          )}
 
           {targetUser.profileMusicUrl && (
             <a

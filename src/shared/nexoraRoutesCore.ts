@@ -593,9 +593,9 @@ export async function handleCoreRoutes(
     }
     const mime = match[1].toLowerCase();
     const mimeMeta = ALLOWED_MIME_MAP[mime];
-    if (!mimeMeta || (mimeMeta.kind === 'video' && purpose !== 'story')) {
+    if (!mimeMeta || (mimeMeta.kind === 'video' && purpose !== 'story' && purpose !== 'capsule')) {
       return jsonRes(400, {
-        error: 'Unsupported file type. Allowed: PNG, JPG, WEBP, GIF, WEBM/OGG/MP3/WAV/M4A audio, PDF, TXT, ZIP, JSON (MP4/WEBM video allowed for Stories).',
+        error: 'Unsupported file type. Allowed: PNG, JPG, WEBP, GIF, WEBM/OGG/MP3/WAV/M4A audio, PDF, TXT, ZIP, JSON (MP4/WEBM video allowed for Stories & Memory Capsules).',
       });
     }
 
