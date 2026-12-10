@@ -15,6 +15,7 @@ import type {
   CommunityEventRecord,
   CustomEmojiRecord,
   CustomStickerRecord,
+  DecorationRarity,
   DmThreadRecord,
   EduAiMessage,
   EduAiThreadRecord,
@@ -57,6 +58,12 @@ import type {
   StoreProductRecord,
   StoreSku,
   SupportTicketRecord,
+  TopupCategoryId,
+  TopupOrderRecord,
+  TopupOrderStatus,
+  TopupPackageRecord,
+  TopupPaymentVerificationLog,
+  TopupSupplierPublicConfig,
   UserReportRecord,
   UserSessionRecord,
   WalletSummary,
@@ -348,7 +355,7 @@ export const api = {
   },
   uploadImage(
     dataUrl: string,
-    purpose: 'chat' | 'avatar' | 'banner' | 'server_icon' | 'audio' | 'file' | 'support' | 'story' = 'chat'
+    purpose: 'chat' | 'avatar' | 'banner' | 'server_icon' | 'audio' | 'file' | 'support' | 'story' | 'store' = 'chat'
   ): Promise<{ url: string; mimeType?: string; sizeBytes?: number; kind?: 'image' | 'audio' | 'file' }> {
     return request('/api/uploads', { method: 'POST', body: JSON.stringify({ dataUrl, purpose }) });
   },
@@ -451,6 +458,9 @@ export const api = {
   },
   equipStoreItem(productId: string): Promise<{ user: PublicUser }> {
     return request('/api/store/equip', { method: 'POST', body: JSON.stringify({ productId }) });
+  },
+  unequipStoreItem(payload: { slot?: string; productId?: string }): Promise<{ user: PublicUser }> {
+    return request('/api/store/unequip', { method: 'POST', body: JSON.stringify(payload) });
   },
   createCheckoutSession(sku: StoreSku): Promise<{ checkoutUrl: string; sessionId: string }> {
     return request('/api/store/checkout', { method: 'POST', body: JSON.stringify({ sku }) });
@@ -638,11 +648,49 @@ export const api = {
   resolveUserReport(reportId: string, status: 'RESOLVED' | 'DISMISSED'): Promise<{ report: UserReportRecord }> {
     return request(`/api/owner/reports/${reportId}`, { method: 'POST', body: JSON.stringify({ status }) });
   },
-  createStoreProduct(payload: { title: string; description: string; category: StoreCategoryId; priceBdt: number; isLimited?: boolean; stock?: number | null }): Promise<{ product: StoreProductRecord }> {
+  createStoreProduct(payload: {
+    title: string;
+    description: string;
+    category: StoreCategoryId;
+    priceBdt: number;
+    isFree?: boolean;
+    isLimited?: boolean;
+    limitedUntil?: string | null;
+    stock?: number | null;
+    animated?: boolean;
+    rarity?: DecorationRarity;
+    collection?: string;
+    imageUrl?: string | null;
+    primary?: string;
+    secondary?: string;
+    accent?: string;
+    motif?: string;
+    season?: string;
+  }): Promise<{ product: StoreProductRecord }> {
     return request('/api/owner/store/items', { method: 'POST', body: JSON.stringify(payload) });
   },
-  updateStoreProduct(itemId: string, payload: { priceBdt?: number; active?: boolean; stock?: number | null; title?: string }): Promise<{ product: StoreProductRecord }> {
+  updateStoreProduct(
+    itemId: string,
+    payload: {
+      priceBdt?: number;
+      isFree?: boolean;
+      active?: boolean;
+      stock?: number | null;
+      title?: string;
+      description?: string;
+      rarity?: DecorationRarity;
+      collection?: string;
+      category?: StoreCategoryId;
+      isLimited?: boolean;
+      limitedUntil?: string | null;
+      animated?: boolean;
+      imageUrl?: string | null;
+    }
+  ): Promise<{ product: StoreProductRecord }> {
     return request(`/api/owner/store/items/${itemId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+  },
+  deleteStoreProduct(itemId: string): Promise<{ deleted: boolean; id: string }> {
+    return request(`/api/owner/store/items/${itemId}`, { method: 'DELETE' });
   },
   reviewMarketplaceItem(itemId: string, status: 'APPROVED' | 'REJECTED', rejectReason?: string): Promise<{ item: MarketplaceItemRecord }> {
     return request(`/api/owner/marketplace/${itemId}`, { method: 'PATCH', body: JSON.stringify({ status, rejectReason }) });
@@ -996,6 +1044,149 @@ export const api = {
   },
   openDm(targetUserId: string): Promise<{ thread: DmThreadRecord; targetUser: PublicUser }> {
     return request('/api/dms/open', { method: 'POST', body: JSON.stringify({ targetUserId }) });
+  },
+
+  // NEXORA TOPUP (Free Fire Marketplace & Owner Console)
+  getTopupCatalog(): Promise<{
+    categories: Array<{
+      id: TopupCategoryId;
+      label: string;
+      shortLabel: string;
+      description: string;
+      requiresUid: boolean;
+    }>;
+    packages: TopupPackageRecord[];
+    bkashNumber: string;
+    supplierReady: boolean;
+    uidLookupReady: boolean;
+  }> {
+    return request('/api/topup/catalog');
+  },
+  checkTopupUid(uid: string): Promise<{
+    uid: string;
+    validFormat: boolean;
+    verified: boolean;
+    playerName: string | null;
+    source: 'supplier_api' | 'format_only' | 'supplier_error';
+    message?: string;
+    error?: string;
+  }> {
+    return request('/api/topup/uid-check', { method: 'POST', body: JSON.stringify({ uid }) });
+  },
+  getTopupOrders(): Promise<{ orders: TopupOrderRecord[]; bkashNumber: string }> {
+    return request('/api/topup/orders');
+  },
+  createTopupOrder(payload: {
+    packageId: string;
+    quantity?: number;
+    playerUid?: string | null;
+    confirmUid?: boolean;
+    verifiedPlayerName?: string | null;
+    uidVerificationSource?: string;
+  }): Promise<{ order: TopupOrderRecord }> {
+    return request('/api/topup/orders', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  submitTopupBkash(
+    orderId: string,
+    payload: { senderNumber: string; trxId: string; notes?: string }
+  ): Promise<{ order: TopupOrderRecord }> {
+    return request(`/api/topup/orders/${orderId}/submit-bkash`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  getOwnerTopupOverview(): Promise<{
+    categories: Array<{
+      id: TopupCategoryId;
+      label: string;
+      shortLabel: string;
+      description: string;
+      requiresUid: boolean;
+    }>;
+    packages: TopupPackageRecord[];
+    orders: TopupOrderRecord[];
+    logs: TopupPaymentVerificationLog[];
+    supplierConfig: TopupSupplierPublicConfig;
+    stats: {
+      totalPackages: number;
+      activePackages: number;
+      totalOrders: number;
+      awaitingVerification: number;
+      readyOrProcessing: number;
+      completedOrders: number;
+      failedOrRejected: number;
+      confirmedRevenueBdt: number;
+    };
+  }> {
+    return request('/api/owner/topup/overview');
+  },
+  createOwnerTopupPackage(payload: {
+    category: TopupCategoryId;
+    name: string;
+    priceBdt: number;
+    diamonds?: number | null;
+    requiresUid?: boolean;
+    allowQuantity?: boolean;
+    maxQuantity?: number;
+    badge?: string | null;
+    description?: string;
+    active?: boolean;
+  }): Promise<{ package: TopupPackageRecord }> {
+    return request('/api/owner/topup/packages', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  updateOwnerTopupPackage(
+    packageId: string,
+    payload: Partial<TopupPackageRecord>
+  ): Promise<{ package: TopupPackageRecord }> {
+    return request(`/api/owner/topup/packages/${packageId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+  saveOwnerTopupSupplier(payload: {
+    enabled: boolean;
+    providerName: string;
+    apiBaseUrl: string;
+    uidLookupUrl: string;
+    partnerId: string;
+    autoSubmitOnApproval: boolean;
+    apiKey?: string;
+    clearApiKey?: boolean;
+  }): Promise<{ supplierConfig: TopupSupplierPublicConfig }> {
+    return request('/api/owner/topup/supplier', { method: 'PUT', body: JSON.stringify(payload) });
+  },
+  verifyOwnerTopupPayment(
+    orderId: string,
+    decision: 'approve' | 'reject',
+    reason?: string
+  ): Promise<{ order: TopupOrderRecord; dispatchMessage?: string | null }> {
+    return request(`/api/owner/topup/orders/${orderId}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, reason }),
+    });
+  },
+  dispatchOwnerTopupOrder(orderId: string, retry = false): Promise<{ order: TopupOrderRecord }> {
+    return request(`/api/owner/topup/orders/${orderId}/dispatch`, {
+      method: 'POST',
+      body: JSON.stringify({ retry }),
+    });
+  },
+  updateOwnerTopupOrderStatus(
+    orderId: string,
+    payload: {
+      status: Extract<TopupOrderStatus, 'COMPLETED' | 'FAILED' | 'REFUNDED'>;
+      note?: string;
+      supplierOrderRef?: string;
+      voucherCode?: string;
+    }
+  ): Promise<{ order: TopupOrderRecord }> {
+    return request(`/api/owner/topup/orders/${orderId}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  exportOwnerTopupOrders(): Promise<{ csv: string; filename: string }> {
+    return request('/api/owner/topup/export');
   },
 };
 

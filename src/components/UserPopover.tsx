@@ -27,8 +27,15 @@ import type {
   PublicProfileStory,
   PublicUser,
   RankDefinition,
+  StoreProductRecord,
 } from '../types';
 import { Avatar, NameText, RankBadges, STATUS_LABELS } from './Avatar';
+import {
+  DecorationBadgeChip,
+  ProfileBackgroundLayer,
+  ProfileBannerLayer,
+  ProfileEffectOverlay,
+} from './DecorationRenderer';
 
 interface UserPopoverProps {
   targetUser: PublicUser;
@@ -38,6 +45,7 @@ interface UserPopoverProps {
   friendship?: FriendshipRecord;
   ranks?: RankDefinition[];
   stories?: PublicProfileStory[];
+  catalogMap?: Map<string, StoreProductRecord>;
   onOpenStory?: (userId: string) => void;
   onStartCall?: (user: PublicUser, mediaMode: 'audio' | 'video') => void;
   onClose: () => void;
@@ -58,6 +66,7 @@ export function UserPopover({
   friendship,
   ranks = [],
   stories = [],
+  catalogMap,
   onOpenStory,
   onStartCall,
   onClose,
@@ -151,42 +160,44 @@ export function UserPopover({
         onClick={(e) => e.stopPropagation()}
         className={`w-full max-w-sm rounded-2xl border shadow-2xl overflow-hidden relative max-h-[90vh] overflow-y-auto ${theme.cardClass}`}
       >
-        {targetUser.profileBgUrl && (
-          <img
-            src={targetUser.profileBgUrl}
-            alt=""
-            className="absolute inset-0 w-full h-full object-cover opacity-15 pointer-events-none"
-          />
-        )}
+        <ProfileBackgroundLayer
+          profileBackgroundId={targetUser.equippedItems?.profileBackgroundId}
+          profileBgUrl={targetUser.profileBgUrl}
+          catalogMap={catalogMap}
+        />
+        <ProfileEffectOverlay
+          profileEffectId={targetUser.equippedItems?.profileEffectId}
+          seasonalItemId={targetUser.equippedItems?.seasonalItemId}
+          catalogMap={catalogMap}
+        />
 
-        <div className={`h-24 bg-gradient-to-r ${theme.bannerFallback} relative overflow-hidden`}>
-          {targetUser.bannerUrl && (
-            <img
-              src={targetUser.bannerUrl}
-              alt={`${targetUser.username} banner`}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
-          )}
-          <div className="absolute top-3 right-3 flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowQr((v) => !v)}
-              title="Toggle QR ID Card"
-              aria-label="Toggle QR ID Card"
-              className="p-1.5 rounded-lg bg-black/45 text-zinc-200 hover:text-white cursor-pointer"
-            >
-              <QrCode className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close profile"
-              className="p-1.5 rounded-lg bg-black/45 text-zinc-200 hover:text-white cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+        <div className="h-24 relative overflow-hidden">
+          <ProfileBannerLayer
+            bannerItemId={targetUser.equippedItems?.bannerItemId}
+            customBannerUrl={targetUser.bannerUrl}
+            fallbackGradientClass={theme.bannerFallback}
+            catalogMap={catalogMap}
+          >
+            <div className="absolute top-3 right-3 flex items-center gap-1.5 z-20">
+              <button
+                type="button"
+                onClick={() => setShowQr((v) => !v)}
+                title="Toggle QR ID Card"
+                aria-label="Toggle QR ID Card"
+                className="p-1.5 rounded-lg bg-black/45 text-zinc-200 hover:text-white cursor-pointer"
+              >
+                <QrCode className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close profile"
+                className="p-1.5 rounded-lg bg-black/45 text-zinc-200 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </ProfileBannerLayer>
         </div>
 
         <div className="px-5 pb-5 -mt-8 space-y-3.5 relative z-10">
@@ -197,6 +208,9 @@ export function UserPopover({
             status={targetUser.effectiveStatus}
             showStatus
             decoration={targetUser.avatarDecoration}
+            frameId={targetUser.equippedItems?.avatarFrameId}
+            animatedDecorationId={targetUser.equippedItems?.animatedDecorationId}
+            catalogMap={catalogMap}
             hasStory={hasStory}
             hasUnviewedStory={hasUnviewedStory}
             onStoryClick={
@@ -215,6 +229,9 @@ export function UserPopover({
               <NameText
                 username={targetUser.username}
                 effect={targetUser.nameEffect}
+                nameColorId={targetUser.equippedItems?.nameColorId}
+                usernameEffectId={targetUser.equippedItems?.usernameEffectId}
+                catalogMap={catalogMap}
                 className="font-display text-lg font-bold truncate"
               />
               {targetUser.isVerifiedOwner && (
@@ -241,9 +258,15 @@ export function UserPopover({
               </button>
             </div>
 
-            {targetUser.rankIds?.length > 0 && ranks.length > 0 && (
-              <div>
-                <RankBadges rankIds={targetUser.rankIds} ranks={ranks} />
+            {((targetUser.rankIds?.length > 0 && ranks.length > 0) ||
+              (targetUser.equippedItems?.badgeIds?.length ?? 0) > 0) && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {targetUser.rankIds?.length > 0 && ranks.length > 0 && (
+                  <RankBadges rankIds={targetUser.rankIds} ranks={ranks} />
+                )}
+                {(targetUser.equippedItems?.badgeIds || []).map((bid) => (
+                  <DecorationBadgeChip key={bid} badgeId={bid} catalogMap={catalogMap} size="sm" />
+                ))}
               </div>
             )}
 

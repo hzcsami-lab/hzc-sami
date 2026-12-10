@@ -23,6 +23,7 @@ import {
   ALL_PREMIUM_FEATURES,
   DEFAULT_PRIVACY_SETTINGS,
   evaluateUserAchievements,
+  findEffectiveStoreProduct,
   hasServerPermission,
   isVerifiedOwnerAccount,
   pruneExpiredStories,
@@ -125,20 +126,66 @@ export function applyProductBenefitsToUser(
   if (!user.ownedStoreItemIds.includes(product.id)) {
     user.ownedStoreItemIds.push(product.id);
   }
+  if (!user.equippedItems) {
+    user.equippedItems = {
+      nameEffect: user.nameEffect ?? 'none',
+      badgeIds: [],
+      emojiPackIds: ['prod_emoji_cyber'],
+      stickerPackIds: ['prod_sticker_starter'],
+    };
+  }
+  if (!Array.isArray(user.equippedItems.badgeIds)) user.equippedItems.badgeIds = [];
+  if (!Array.isArray(user.equippedItems.emojiPackIds)) user.equippedItems.emojiPackIds = [];
+  if (!Array.isArray(user.equippedItems.stickerPackIds)) user.equippedItems.stickerPackIds = [];
+
   if (product.grantFeature && !user.entitlements.includes(product.grantFeature)) {
     user.entitlements.push(product.grantFeature);
   }
-  if (product.grantDecoration) {
+  if (product.category === 'avatar_frames') {
+    user.equippedItems.avatarFrameId = product.id;
+    user.avatarDecoration = product.grantDecoration || product.id;
+  } else if (product.category === 'animated_frames') {
+    user.equippedItems.animatedDecorationId = product.id;
+    user.avatarDecoration = product.grantDecoration || product.id;
+  } else if (product.grantDecoration) {
     user.avatarDecoration = product.grantDecoration;
     user.equippedItems.avatarFrameId = product.id;
+  }
+  if (product.category === 'profile_banners' || product.category === 'animated_banners') {
+    user.equippedItems.bannerItemId = product.id;
+    if (product.imageUrl) {
+      user.bannerUrl = product.imageUrl;
+    }
+  }
+  if (product.category === 'profile_effects') {
+    user.equippedItems.profileEffectId = product.id;
+  }
+  if (product.category === 'name_effects' || product.grantNameEffect) {
+    const fxId = product.grantNameEffect || product.id;
+    user.nameEffect = fxId;
+    user.equippedItems.nameEffect = fxId;
+    user.equippedItems.usernameEffectId = product.id;
+  }
+  if (product.category === 'name_colors') {
+    user.equippedItems.nameColorId = product.id;
+  }
+  if (product.category === 'profile_backgrounds') {
+    user.equippedItems.profileBackgroundId = product.id;
+    if (product.imageUrl) {
+      user.profileBgUrl = product.imageUrl;
+    }
+  }
+  if (product.category === 'chat_themes' || product.grantChatTheme) {
+    const ctId = product.grantChatTheme || product.id;
+    user.chatTheme = ctId as ChatThemeId;
+    user.equippedItems.chatThemeId = product.id;
+  }
+  if (product.category === 'seasonal_decorations') {
+    user.equippedItems.seasonalItemId = product.id;
   }
   if (product.grantTheme) {
     user.profileTheme = product.grantTheme;
     user.equippedItems.themeItemId = product.id;
-  }
-  if (product.grantNameEffect) {
-    user.nameEffect = product.grantNameEffect;
-    user.equippedItems.nameEffect = product.grantNameEffect;
   }
   if (product.grantRankId) {
     const rDef = db.ranks.find((r) => r.id === product.grantRankId);
@@ -171,11 +218,26 @@ export function applyProductBenefitsToUser(
   if (product.category === 'sticker_packs' && !user.equippedItems.stickerPackIds.includes(product.id)) {
     user.equippedItems.stickerPackIds.push(product.id);
   }
-  if (product.category === 'custom_badges' && !user.badges.includes(product.previewValue)) {
-    user.badges.push(product.previewValue);
+  if (product.category === 'custom_badges') {
+    if (!user.badges.includes(product.previewValue)) {
+      user.badges.push(product.previewValue);
+    }
+    if (!user.equippedItems.badgeIds.includes(product.id)) {
+      user.equippedItems.badgeIds = [...user.equippedItems.badgeIds, product.id].slice(-6);
+    }
   }
   if (product.isLimited && typeof product.stock === 'number' && product.stock > 0) {
-    product.stock -= 1;
+    const nextStock = product.stock - 1;
+    const dbProd = db.storeProducts.find((p) => p.id === product.id);
+    if (dbProd) {
+      dbProd.stock = nextStock;
+    } else {
+      if (!db.storeCatalogOverrides) db.storeCatalogOverrides = {};
+      db.storeCatalogOverrides[product.id] = {
+        ...(db.storeCatalogOverrides[product.id] || {}),
+        stock: nextStock,
+      };
+    }
   }
   evaluateUserAchievements(db, user);
   const onlineIds = adapter.getOnlineUserIds();
@@ -361,10 +423,17 @@ export async function handleExtendedRoutes(
 
   if (pathname === '/api/profile/extended' && method === 'PATCH') {
     if (typeof body.chatTheme === 'string') {
-      if (!VALID_CHAT_THEMES.includes(body.chatTheme as ChatThemeId)) {
+      const ctItem = findEffectiveStoreProduct(db, body.chatTheme);
+      const isLegacy = VALID_CHAT_THEMES.includes(body.chatTheme as ChatThemeId);
+      if (!isLegacy && (!ctItem || ctItem.category !== 'chat_themes')) {
         return jsonRes(400, { error: 'Invalid chat theme.' });
       }
       currentUser.chatTheme = body.chatTheme as ChatThemeId;
+      if (ctItem?.category === 'chat_themes') {
+        currentUser.equippedItems.chatThemeId = ctItem.id;
+      } else if (body.chatTheme === 'obsidian') {
+        currentUser.equippedItems.chatThemeId = null;
+      }
     }
     if (body.activityStatus !== undefined) {
       if (body.activityStatus === null) {
@@ -607,7 +676,8 @@ export async function handleExtendedRoutes(
     }
     if (
       db.balanceDeposits.some((d) => d.trxId === trxId && d.status !== 'REJECTED') ||
-      db.bkashOrders.some((o) => o.trxId === trxId && o.status !== 'REJECTED')
+      db.bkashOrders.some((o) => o.trxId === trxId && o.status !== 'REJECTED') ||
+      (db.topupOrders || []).some((t) => (t.trxId || '').toUpperCase() === trxId && t.status !== 'REJECTED')
     ) {
       return jsonRes(409, { error: 'This bKash Transaction ID has already been submitted.' });
     }
@@ -787,8 +857,14 @@ export async function handleExtendedRoutes(
 
   if (pathname === '/api/store/purchase-with-balance' && method === 'POST') {
     const productId = String(body.productId || '');
-    const product = db.storeProducts.find((p) => p.id === productId && p.active);
-    if (!product) return jsonRes(404, { error: 'Store product not found.' });
+    const product = findEffectiveStoreProduct(db, productId);
+    if (!product || (!product.active && !isOwner)) {
+      return jsonRes(404, { error: 'Store product not found.' });
+    }
+    const isRepeatable = product.category === 'boost_packs' || product.category === 'nitro_plans';
+    if (!isRepeatable && (currentUser.ownedStoreItemIds || []).includes(product.id)) {
+      return jsonRes(409, { error: 'You already own this item. Equip it from your Inventory!' });
+    }
     if (product.isLimited && typeof product.stock === 'number' && product.stock <= 0 && !isOwner) {
       return jsonRes(409, { error: 'This limited-edition item is out of stock.' });
     }

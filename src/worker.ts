@@ -7,6 +7,7 @@ import {
 import { handleCommunityRoutes } from './shared/nexoraRoutesCommunity.ts';
 import { handleCoreRoutes } from './shared/nexoraRoutesCore.ts';
 import { handleExtendedRoutes } from './shared/nexoraRoutesExtended.ts';
+import { handleTopupRoutes } from './shared/nexoraRoutesTopup.ts';
 import {
   handleUserDisconnect,
   handleWebSocketMessage,
@@ -70,6 +71,10 @@ export interface WorkerEnv {
   TURN_CREDENTIAL?: string;
   APP_URL?: string;
   ALLOWED_ORIGINS?: string;
+  TOPUP_SUPPLIER_API_KEY?: string;
+  TOPUP_SUPPLIER_API_URL?: string;
+  TOPUP_SUPPLIER_PARTNER_ID?: string;
+  TOPUP_UID_LOOKUP_URL?: string;
 }
 
 declare const WebSocketPair: {
@@ -608,6 +613,9 @@ export class NexoraStoreDO {
     }
     if (!out) {
       out = await handleExtendedRoutes(nReq, adapter);
+    }
+    if (!out) {
+      out = await handleTopupRoutes(nReq, adapter);
     }
 
     // Ensure DO alarm checks upcoming scheduled messages

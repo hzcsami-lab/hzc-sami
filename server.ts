@@ -16,6 +16,7 @@ import {
 import { handleCoreRoutes } from './src/shared/nexoraRoutesCore.ts';
 import { handleCommunityRoutes } from './src/shared/nexoraRoutesCommunity.ts';
 import { handleExtendedRoutes } from './src/shared/nexoraRoutesExtended.ts';
+import { handleTopupRoutes } from './src/shared/nexoraRoutesTopup.ts';
 import {
   handleUserDisconnect,
   handleWebSocketMessage,
@@ -378,6 +379,11 @@ async function startServer() {
       const extOut = await handleExtendedRoutes(nReq, runtimeAdapter);
       if (extOut) {
         sendNexoraResponse(req, res, extOut);
+        return;
+      }
+      const topupOut = await handleTopupRoutes(nReq, runtimeAdapter);
+      if (topupOut) {
+        sendNexoraResponse(req, res, topupOut);
         return;
       }
       res.status(404).json({ error: `API endpoint not found (${nReq.method} ${nReq.pathname}).` });

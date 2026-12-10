@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
-import { NAME_EFFECTS } from '../lib/api';
-import type { AvatarDecorationId, NameEffectId, PresenceStatus, RankDefinition } from '../types';
+import type {
+  AvatarDecorationId,
+  NameEffectId,
+  PresenceStatus,
+  RankDefinition,
+  StoreProductRecord,
+} from '../types';
+import { AvatarFrameOverlay, getNameTypographyProps } from './DecorationRenderer';
 
 interface AvatarProps {
   src?: string | null;
@@ -9,6 +15,9 @@ interface AvatarProps {
   status?: PresenceStatus;
   showStatus?: boolean;
   decoration?: AvatarDecorationId;
+  frameId?: string | null;
+  animatedDecorationId?: string | null;
+  catalogMap?: Map<string, StoreProductRecord>;
   hasStory?: boolean;
   hasUnviewedStory?: boolean;
   onStoryClick?: () => void;
@@ -45,186 +54,6 @@ export const STATUS_COLORS: Record<PresenceStatus, string> = {
   offline: 'bg-zinc-500',
 };
 
-function AvatarDecorationOverlay({
-  decoration,
-  size,
-}: {
-  decoration: AvatarDecorationId;
-  size: keyof typeof SIZE_MAP;
-}) {
-  if (decoration === 'none') return null;
-  const strokeWidth = size === 'xs' || size === 'sm' ? 2.4 : 2.1;
-
-  if (decoration === 'nexora_halo') {
-    return (
-      <svg
-        viewBox="0 0 100 100"
-        aria-hidden="true"
-        className="pointer-events-none absolute -inset-[10%] w-[120%] h-[120%] z-10"
-      >
-        <defs>
-          <linearGradient id="nexoraHaloGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#8E82FF" />
-            <stop offset="55%" stopColor="#6D5DF6" />
-            <stop offset="100%" stopColor="#3B82F6" />
-          </linearGradient>
-        </defs>
-        <circle
-          cx="50"
-          cy="50"
-          r="46"
-          fill="none"
-          stroke="url(#nexoraHaloGrad)"
-          strokeWidth={strokeWidth * 1.4}
-          strokeDasharray="195 36"
-          strokeLinecap="round"
-        />
-        <circle cx="84" cy="22" r="4.2" fill="#93C5FD" />
-      </svg>
-    );
-  }
-
-  if (decoration === 'orbital_ring') {
-    return (
-      <svg
-        viewBox="0 0 100 100"
-        aria-hidden="true"
-        className="pointer-events-none absolute -inset-[12%] w-[124%] h-[124%] z-10"
-      >
-        <circle
-          cx="50"
-          cy="50"
-          r="45"
-          fill="none"
-          stroke="#38BDF8"
-          strokeWidth={strokeWidth * 1.1}
-          strokeOpacity="0.85"
-          strokeDasharray="14 8"
-        />
-        <ellipse
-          cx="50"
-          cy="50"
-          rx="47"
-          ry="20"
-          transform="rotate(-24 50 50)"
-          fill="none"
-          stroke="#818CF8"
-          strokeWidth={strokeWidth}
-          strokeOpacity="0.9"
-        />
-        <circle cx="15" cy="64" r="3.5" fill="#38BDF8" />
-      </svg>
-    );
-  }
-
-  if (decoration === 'prism_frame') {
-    return (
-      <svg
-        viewBox="0 0 100 100"
-        aria-hidden="true"
-        className="pointer-events-none absolute -inset-[11%] w-[122%] h-[122%] z-10"
-      >
-        <polygon
-          points="50,3 97,50 50,97 3,50"
-          fill="none"
-          stroke="#C084FC"
-          strokeWidth={strokeWidth * 1.15}
-          strokeOpacity="0.85"
-        />
-        <circle
-          cx="50"
-          cy="50"
-          r="44"
-          fill="none"
-          stroke="#6D5DF6"
-          strokeWidth={strokeWidth * 1.1}
-        />
-      </svg>
-    );
-  }
-
-  if (decoration === 'cyan_pulse_frame') {
-    return (
-      <svg
-        viewBox="0 0 100 100"
-        aria-hidden="true"
-        className="pointer-events-none absolute -inset-[12%] w-[124%] h-[124%] z-10 nexora-spin-slow"
-      >
-        <defs>
-          <linearGradient id="cyanPulseGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#22D3EE" />
-            <stop offset="50%" stopColor="#3B82F6" />
-            <stop offset="100%" stopColor="#6D5DF6" />
-          </linearGradient>
-        </defs>
-        <circle
-          cx="50"
-          cy="50"
-          r="46"
-          fill="none"
-          stroke="url(#cyanPulseGrad)"
-          strokeWidth={strokeWidth * 1.45}
-          strokeDasharray="90 22 40 22"
-          strokeLinecap="round"
-        />
-        <circle cx="86" cy="50" r="4" fill="#22D3EE" />
-      </svg>
-    );
-  }
-
-  if (decoration === 'aurora_crown_frame') {
-    return (
-      <svg
-        viewBox="0 0 100 100"
-        aria-hidden="true"
-        className="pointer-events-none absolute -inset-[12%] w-[124%] h-[124%] z-10 nexora-spin-slow"
-      >
-        <defs>
-          <linearGradient id="auroraCrownGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#C084FC" />
-            <stop offset="50%" stopColor="#22D3EE" />
-            <stop offset="100%" stopColor="#6D5DF6" />
-          </linearGradient>
-        </defs>
-        <circle
-          cx="50"
-          cy="50"
-          r="45"
-          fill="none"
-          stroke="url(#auroraCrownGrad)"
-          strokeWidth={strokeWidth * 1.4}
-          strokeDasharray="150 28"
-          strokeLinecap="round"
-        />
-        <polygon points="50,1 55,11 45,11" fill="#22D3EE" />
-        <polygon points="50,99 55,89 45,89" fill="#C084FC" />
-      </svg>
-    );
-  }
-
-  // cobalt_crest
-  return (
-    <svg
-      viewBox="0 0 100 100"
-      aria-hidden="true"
-      className="pointer-events-none absolute -inset-[10%] w-[120%] h-[120%] z-10"
-    >
-      <circle
-        cx="50"
-        cy="50"
-        r="46"
-        fill="none"
-        stroke="#3B82F6"
-        strokeWidth={strokeWidth * 1.4}
-        strokeDasharray="62 18"
-        strokeLinecap="round"
-      />
-      <polygon points="50,2 56,11 44,11" fill="#60A5FA" />
-      <polygon points="50,98 56,89 44,89" fill="#818CF8" />
-    </svg>
-  );
-}
-
 export function Avatar({
   src,
   username,
@@ -232,6 +61,9 @@ export function Avatar({
   status = 'offline',
   showStatus = false,
   decoration = 'none',
+  frameId,
+  animatedDecorationId,
+  catalogMap,
   hasStory = false,
   hasUnviewedStory = false,
   onStoryClick,
@@ -271,7 +103,12 @@ export function Avatar({
 
   return (
     <div className={`relative inline-flex shrink-0 select-none ${className}`}>
-      <AvatarDecorationOverlay decoration={decoration} size={size} />
+      <AvatarFrameOverlay
+        decoration={decoration}
+        frameId={frameId}
+        animatedDecorationId={animatedDecorationId}
+        catalogMap={catalogMap}
+      />
       {hasStory ? (
         <button
           type="button"
@@ -307,14 +144,24 @@ export function Avatar({
 export function NameText({
   username,
   effect = 'none',
+  nameColorId,
+  usernameEffectId,
+  catalogMap,
   className = '',
 }: {
   username: string;
   effect?: NameEffectId;
+  nameColorId?: string | null;
+  usernameEffectId?: string | null;
+  catalogMap?: Map<string, StoreProductRecord>;
   className?: string;
 }) {
-  const effectClass = NAME_EFFECTS[effect]?.className || 'text-white';
-  return <span className={`${effectClass} ${className}`}>{username}</span>;
+  const typo = getNameTypographyProps(effect, nameColorId, usernameEffectId, catalogMap);
+  return (
+    <span className={`${typo.className} ${className}`} style={typo.style}>
+      {username}
+    </span>
+  );
 }
 
 export function RankBadges({

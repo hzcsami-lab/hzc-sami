@@ -35,7 +35,9 @@ import {
   ALL_PREMIUM_FEATURES,
   computeEffectiveEntitlements,
   evaluateUserAchievements,
+  findEffectiveStoreProduct,
   getBoostLevelFromCount,
+  getEffectiveStoreCatalog,
   hasServerPermission,
   isNitroActive,
   isVerifiedOwnerAccount,
@@ -359,14 +361,15 @@ export async function handleCommunityRoutes(
   }
 
   // =========================================================================
-  // STORE (13 CATEGORIES), EQUIP, NITRO, SERVER BOOSTS & LEGACY STRIPE
+  // STORE (520+ DECORATIONS + PLANS), EQUIP, UNEQUIP, OWNER CRUD & STRIPE
   // =========================================================================
   if (pathname === '/api/store/catalog' && method === 'GET') {
     const purchases = db.purchases.filter((p) => p.userId === currentUser.id);
     const bkashOrders = db.bkashOrders.filter((o) => o.userId === currentUser.id);
+    const allProducts = getEffectiveStoreCatalog(db);
     return jsonRes(200, {
       catalog: LEGACY_PREMIUM_CATALOG,
-      products: db.storeProducts.filter((p) => p.active || isOwner),
+      products: allProducts.filter((p) => p.active || isOwner),
       ranks: db.ranks,
       stripeConfigured: Boolean((adapter.getEnv('STRIPE_SECRET_KEY') || '').trim()),
       bkashNumber: BKASH_PERSONAL_NUMBER,
@@ -379,8 +382,9 @@ export async function handleCommunityRoutes(
   }
 
   if (pathname === '/api/store/items' && method === 'GET') {
+    const allProducts = getEffectiveStoreCatalog(db);
     return jsonRes(200, {
-      products: db.storeProducts.filter((p) => p.active || isOwner),
+      products: allProducts.filter((p) => p.active || isOwner),
       bkashNumber: BKASH_PERSONAL_NUMBER,
       ownedStoreItemIds: currentUser.ownedStoreItemIds || [],
       isVerifiedOwner: isOwner,
@@ -389,45 +393,101 @@ export async function handleCommunityRoutes(
 
   if (pathname === '/api/store/claim-free' && method === 'POST') {
     const productId = String(body.productId || '');
-    const product = db.storeProducts.find((p) => p.id === productId && p.active);
-    if (!product) return jsonRes(404, { error: 'Store item not found.' });
+    const product = findEffectiveStoreProduct(db, productId);
+    if (!product || (!product.active && !isOwner)) {
+      return jsonRes(404, { error: 'Store item not found.' });
+    }
+    const isRepeatable = product.category === 'boost_packs' || product.category === 'nitro_plans';
+    if (!isRepeatable && (currentUser.ownedStoreItemIds || []).includes(product.id)) {
+      return jsonRes(409, { error: 'You already own this item. Equip it from your Inventory!' });
+    }
     if (!product.isFree && product.priceBdt > 0 && !isOwner) {
-      return jsonRes(403, { error: 'Paid store items require bKash payment confirmation.' });
+      return jsonRes(403, { error: 'Paid store items require bKash or NEXORA Balance payment.' });
     }
     if (product.isLimited && typeof product.stock === 'number' && product.stock <= 0 && !isOwner) {
       return jsonRes(409, { error: 'This limited-edition item is sold out.' });
     }
     grantStoreProductToUser(db, currentUser, product, adapter);
     await adapter.saveDb(db);
-    return jsonRes(200, { user: toPublicUser(db, currentUser, onlineIds), product });
+    return jsonRes(200, { user: toPublicUser(db, currentUser, onlineIds, true), product });
   }
 
   if (pathname === '/api/store/equip' && method === 'POST') {
     const productId = String(body.productId || '');
-    const product = db.storeProducts.find((p) => p.id === productId);
-    if (!product) return jsonRes(404, { error: 'Item not found.' });
+    const product = findEffectiveStoreProduct(db, productId);
+    if (!product || (!product.active && !isOwner)) {
+      return jsonRes(404, { error: 'Item not found.' });
+    }
     const owned =
       isOwner ||
       product.isFree ||
       isNitroActive(currentUser) ||
       (currentUser.ownedStoreItemIds || []).includes(product.id);
     if (!owned) {
-      return jsonRes(403, { error: 'Purchase this item via bKash or unlock Nitro before equipping.' });
+      return jsonRes(403, { error: 'Unlock or purchase this decoration before equipping.' });
     }
-    if (product.grantDecoration) {
+    if (!currentUser.equippedItems) {
+      currentUser.equippedItems = {
+        nameEffect: currentUser.nameEffect ?? 'none',
+        badgeIds: [],
+        emojiPackIds: ['prod_emoji_cyber'],
+        stickerPackIds: ['prod_sticker_starter'],
+      };
+    }
+    if (product.category === 'avatar_frames') {
+      currentUser.equippedItems.avatarFrameId = product.id;
+      currentUser.avatarDecoration = product.grantDecoration || product.id;
+    } else if (product.category === 'animated_frames') {
+      currentUser.equippedItems.animatedDecorationId = product.id;
+      currentUser.avatarDecoration = product.grantDecoration || product.id;
+    } else if (product.grantDecoration) {
       currentUser.avatarDecoration = product.grantDecoration;
       currentUser.equippedItems.avatarFrameId = product.id;
+    }
+    if (product.category === 'profile_banners' || product.category === 'animated_banners') {
+      currentUser.equippedItems.bannerItemId = product.id;
+      if (product.imageUrl) {
+        currentUser.bannerUrl = product.imageUrl;
+      }
+    }
+    if (product.category === 'profile_effects') {
+      currentUser.equippedItems.profileEffectId = product.id;
+    }
+    if (product.category === 'name_effects' || product.grantNameEffect) {
+      const fx = product.grantNameEffect || product.id;
+      currentUser.nameEffect = fx;
+      currentUser.equippedItems.nameEffect = fx;
+      currentUser.equippedItems.usernameEffectId = product.id;
+    }
+    if (product.category === 'name_colors') {
+      currentUser.equippedItems.nameColorId = product.id;
+    }
+    if (product.category === 'profile_backgrounds') {
+      currentUser.equippedItems.profileBackgroundId = product.id;
+      if (product.imageUrl) {
+        currentUser.profileBgUrl = product.imageUrl;
+      }
+    }
+    if (product.category === 'chat_themes' || product.grantChatTheme) {
+      const ct = product.grantChatTheme || product.id;
+      currentUser.chatTheme = ct;
+      currentUser.equippedItems.chatThemeId = product.id;
+    }
+    if (product.category === 'seasonal_decorations') {
+      currentUser.equippedItems.seasonalItemId = product.id;
     }
     if (product.grantTheme) {
       currentUser.profileTheme = product.grantTheme;
       currentUser.equippedItems.themeItemId = product.id;
     }
-    if (product.grantNameEffect) {
-      currentUser.nameEffect = product.grantNameEffect;
-      currentUser.equippedItems.nameEffect = product.grantNameEffect;
-    }
-    if (product.category === 'custom_badges' && !currentUser.badges.includes(product.previewValue)) {
-      currentUser.badges.push(product.previewValue);
+    if (product.category === 'custom_badges') {
+      if (!currentUser.badges.includes(product.previewValue)) {
+        currentUser.badges.push(product.previewValue);
+      }
+      if (!Array.isArray(currentUser.equippedItems.badgeIds)) currentUser.equippedItems.badgeIds = [];
+      if (!currentUser.equippedItems.badgeIds.includes(product.id)) {
+        currentUser.equippedItems.badgeIds = [...currentUser.equippedItems.badgeIds, product.id].slice(-6);
+      }
     }
     if (product.category === 'emoji_packs' && !currentUser.equippedItems.emojiPackIds.includes(product.id)) {
       currentUser.equippedItems.emojiPackIds.push(product.id);
@@ -436,36 +496,156 @@ export async function handleCommunityRoutes(
       currentUser.equippedItems.stickerPackIds.push(product.id);
     }
     await adapter.saveDb(db);
-    const pub = toPublicUser(db, currentUser, onlineIds);
-    adapter.broadcastToAll({ type: 'user:updated', user: pub });
+    const pub = toPublicUser(db, currentUser, onlineIds, true);
+    adapter.broadcastToAll({ type: 'user:updated', user: toPublicUser(db, currentUser, onlineIds, false) });
     return jsonRes(200, { user: pub });
   }
 
-  // Owner Store Product CRUD
+  if (pathname === '/api/store/unequip' && method === 'POST') {
+    const slot = String(body.slot || '');
+    const productId = typeof body.productId === 'string' ? body.productId : '';
+    if (!currentUser.equippedItems) {
+      currentUser.equippedItems = {
+        nameEffect: currentUser.nameEffect ?? 'none',
+        badgeIds: [],
+        emojiPackIds: ['prod_emoji_cyber'],
+        stickerPackIds: ['prod_sticker_starter'],
+      };
+    }
+
+    const eq = currentUser.equippedItems;
+    if (slot === 'avatarFrameId' || (productId && eq.avatarFrameId === productId)) {
+      eq.avatarFrameId = null;
+      currentUser.avatarDecoration = eq.animatedDecorationId || 'none';
+    }
+    if (slot === 'animatedDecorationId' || (productId && eq.animatedDecorationId === productId)) {
+      eq.animatedDecorationId = null;
+      currentUser.avatarDecoration = eq.avatarFrameId || 'none';
+    }
+    if (slot === 'bannerItemId' || (productId && eq.bannerItemId === productId)) {
+      const oldBannerItem = findEffectiveStoreProduct(db, eq.bannerItemId);
+      eq.bannerItemId = null;
+      if (oldBannerItem?.imageUrl && currentUser.bannerUrl === oldBannerItem.imageUrl) {
+        currentUser.bannerUrl = null;
+      }
+    }
+    if (slot === 'profileEffectId' || (productId && eq.profileEffectId === productId)) {
+      eq.profileEffectId = null;
+    }
+    if (slot === 'usernameEffectId' || (productId && eq.usernameEffectId === productId)) {
+      eq.usernameEffectId = null;
+      eq.nameEffect = 'none';
+      currentUser.nameEffect = 'none';
+    }
+    if (slot === 'nameColorId' || (productId && eq.nameColorId === productId)) {
+      eq.nameColorId = null;
+    }
+    if (slot === 'profileBackgroundId' || (productId && eq.profileBackgroundId === productId)) {
+      const oldBgItem = findEffectiveStoreProduct(db, eq.profileBackgroundId);
+      eq.profileBackgroundId = null;
+      if (oldBgItem?.imageUrl && currentUser.profileBgUrl === oldBgItem.imageUrl) {
+        currentUser.profileBgUrl = null;
+      }
+    }
+    if (slot === 'chatThemeId' || (productId && eq.chatThemeId === productId)) {
+      eq.chatThemeId = null;
+      currentUser.chatTheme = 'obsidian';
+    }
+    if (slot === 'seasonalItemId' || (productId && eq.seasonalItemId === productId)) {
+      eq.seasonalItemId = null;
+    }
+    if (slot === 'themeItemId' || (productId && eq.themeItemId === productId)) {
+      eq.themeItemId = null;
+      currentUser.profileTheme = 'default';
+    }
+    if (slot === 'badge' || slot === 'badgeIds' || (productId && (eq.badgeIds || []).includes(productId))) {
+      if (productId) {
+        eq.badgeIds = (eq.badgeIds || []).filter((id) => id !== productId);
+        const prod = findEffectiveStoreProduct(db, productId);
+        if (prod) {
+          currentUser.badges = (currentUser.badges || []).filter((b) => b !== prod.previewValue);
+        }
+      } else {
+        eq.badgeIds = [];
+        currentUser.badges = [];
+      }
+    }
+
+    await adapter.saveDb(db);
+    const pub = toPublicUser(db, currentUser, onlineIds, true);
+    adapter.broadcastToAll({ type: 'user:updated', user: toPublicUser(db, currentUser, onlineIds, false) });
+    return jsonRes(200, { user: pub });
+  }
+
+  // Owner Store Product CRUD (supports both custom products and overrides on built-in 520+ decorations)
   if (pathname === '/api/owner/store/items' && method === 'POST') {
     if (!isOwner) return jsonRes(403, { error: 'Verified Platform Owner access required.' });
     const title = String(body.title || '').trim().slice(0, 64);
     const description = String(body.description || '').trim().slice(0, 240);
     const category = (body.category as StoreCategoryId) || 'avatar_frames';
-    const priceBdt = Math.max(0, Math.round(Number(body.priceBdt) || 0));
-    if (!title) return jsonRes(400, { error: 'Product title is required.' });
+    const isFreeFlag = body.isFree === true;
+    const priceBdt = isFreeFlag ? 0 : Math.max(0, Math.round(Number(body.priceBdt) || 0));
+    const safeImageUrl = sanitizeHttpUrl(typeof body.imageUrl === 'string' ? body.imageUrl : null, true);
+    if (!title) return jsonRes(400, { error: 'Decoration title is required.' });
+
+    const previewMap: Partial<Record<StoreCategoryId, StoreProductRecord['previewType']>> = {
+      avatar_frames: 'frame',
+      animated_frames: 'animated_frame',
+      profile_banners: 'banner',
+      animated_banners: 'banner',
+      profile_effects: 'profile_effect',
+      name_effects: 'name_effect',
+      name_colors: 'name_color',
+      profile_backgrounds: 'profile_background',
+      custom_badges: 'badge',
+      chat_themes: 'chat_theme',
+      seasonal_decorations: 'seasonal',
+      profile_themes: 'theme',
+      emoji_packs: 'pack',
+      sticker_packs: 'pack',
+    };
+
+    const id = newId('dec_custom');
+    const primary = typeof body.primary === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.primary) ? body.primary : '#6D5DF6';
+    const secondary = typeof body.secondary === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.secondary) ? body.secondary : '#22D3EE';
+    const accent = typeof body.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.accent) ? body.accent : '#C084FC';
+
     const prod: StoreProductRecord = {
-      id: newId('prod'),
+      id,
       category,
       title,
-      description: description || 'Custom NEXORA Store release.',
+      description: description || 'Custom Owner-created NEXORA decoration.',
       priceBdt,
       isFree: priceBdt === 0,
       isLimited: Boolean(body.isLimited),
-      stock: typeof body.stock === 'number' ? Math.max(0, Math.round(body.stock)) : null,
+      limitedUntil: typeof body.limitedUntil === 'string' && body.limitedUntil.trim() ? body.limitedUntil.trim().slice(0, 40) : null,
+      stock: typeof body.stock === 'number' && body.stock >= 0 ? Math.round(body.stock) : null,
       active: body.active !== false,
-      animated: Boolean(body.animated),
-      previewType: (body.previewType as StoreProductRecord['previewType']) || 'badge',
-      previewValue: String(body.previewValue || title),
+      animated: Boolean(body.animated || category === 'animated_frames' || category === 'profile_effects' || category === 'name_effects'),
+      rarity: (body.rarity as StoreProductRecord['rarity']) || (priceBdt === 0 ? 'free' : 'epic'),
+      collection: typeof body.collection === 'string' && body.collection.trim() ? body.collection.trim().slice(0, 48) : 'Owner Edition',
+      popularity: 1200,
+      imageUrl: safeImageUrl,
+      renderConfig: {
+        motif: typeof body.motif === 'string' && body.motif.trim() ? body.motif.trim().slice(0, 32) : 'zenith-ring',
+        primary,
+        secondary,
+        accent,
+        animation: Boolean(body.animated) ? 'pulse' : 'none',
+        season: typeof body.season === 'string' ? body.season.trim().slice(0, 24) : undefined,
+      },
+      previewType: (body.previewType as StoreProductRecord['previewType']) || previewMap[category] || 'frame',
+      previewValue: String(body.previewValue || id),
+      grantFeature:
+        category === 'avatar_frames' || category === 'animated_frames'
+          ? 'profile_decoration'
+          : category === 'profile_banners' || category === 'animated_banners'
+          ? 'profile_banner'
+          : undefined,
       createdAt: new Date().toISOString(),
     };
     db.storeProducts.unshift(prod);
-    appendAuditLog(db, currentUser, 'store.product_created', 'store', prod.id, prod.title, `BDT ${prod.priceBdt}`);
+    appendAuditLog(db, currentUser, 'store.product_created', 'store', prod.id, prod.title, `Category=${prod.category}, BDT ${prod.priceBdt}`);
     await adapter.saveDb(db);
     return jsonRes(201, { product: prod });
   }
@@ -473,18 +653,70 @@ export async function handleCommunityRoutes(
   const ownerProdPatch = pathname.match(/^\/api\/owner\/store\/items\/([^/]+)$/);
   if (ownerProdPatch && method === 'PATCH') {
     if (!isOwner) return jsonRes(403, { error: 'Verified Platform Owner access required.' });
-    const prod = db.storeProducts.find((p) => p.id === ownerProdPatch[1]);
-    if (!prod) return jsonRes(404, { error: 'Store product not found.' });
-    if (typeof body.priceBdt === 'number') {
-      prod.priceBdt = Math.max(0, Math.round(body.priceBdt));
-      prod.isFree = prod.priceBdt === 0;
+    const itemId = ownerProdPatch[1];
+    const existing = findEffectiveStoreProduct(db, itemId);
+    if (!existing) return jsonRes(404, { error: 'Store product not found.' });
+
+    const patch: Partial<StoreProductRecord> = {};
+    if (typeof body.isFree === 'boolean') {
+      patch.isFree = body.isFree;
+      if (body.isFree) patch.priceBdt = 0;
     }
-    if (typeof body.active === 'boolean') prod.active = body.active;
-    if (body.stock !== undefined) prod.stock = body.stock === null ? null : Math.max(0, Number(body.stock));
-    if (typeof body.title === 'string' && body.title.trim()) prod.title = body.title.trim().slice(0, 64);
-    appendAuditLog(db, currentUser, 'store.product_updated', 'store', prod.id, prod.title, `BDT ${prod.priceBdt}, active=${prod.active}`);
+    if (typeof body.priceBdt === 'number') {
+      patch.priceBdt = Math.max(0, Math.round(body.priceBdt));
+      patch.isFree = patch.priceBdt === 0;
+    }
+    if (typeof body.active === 'boolean') patch.active = body.active;
+    if (typeof body.animated === 'boolean') patch.animated = body.animated;
+    if (typeof body.isLimited === 'boolean') patch.isLimited = body.isLimited;
+    if (body.limitedUntil !== undefined) {
+      patch.limitedUntil = typeof body.limitedUntil === 'string' && body.limitedUntil.trim() ? body.limitedUntil.trim().slice(0, 40) : null;
+    }
+    if (body.stock !== undefined) {
+      patch.stock = body.stock === null || body.stock === '' ? null : Math.max(0, Math.round(Number(body.stock)));
+    }
+    if (typeof body.title === 'string' && body.title.trim()) patch.title = body.title.trim().slice(0, 64);
+    if (typeof body.description === 'string') patch.description = body.description.trim().slice(0, 240);
+    if (typeof body.rarity === 'string') patch.rarity = body.rarity as StoreProductRecord['rarity'];
+    if (typeof body.collection === 'string') patch.collection = body.collection.trim().slice(0, 48);
+    if (typeof body.category === 'string') patch.category = body.category as StoreCategoryId;
+    if (body.imageUrl !== undefined) {
+      patch.imageUrl = body.imageUrl === null || body.imageUrl === '' ? null : sanitizeHttpUrl(String(body.imageUrl), true);
+    }
+
+    const dbProd = db.storeProducts.find((p) => p.id === itemId);
+    if (dbProd) {
+      Object.assign(dbProd, patch);
+    } else {
+      if (!db.storeCatalogOverrides) db.storeCatalogOverrides = {};
+      db.storeCatalogOverrides[itemId] = {
+        ...(db.storeCatalogOverrides[itemId] || {}),
+        ...patch,
+      };
+    }
+    const updated = findEffectiveStoreProduct(db, itemId) || { ...existing, ...patch };
+    appendAuditLog(db, currentUser, 'store.product_updated', 'store', updated.id, updated.title, `BDT ${updated.priceBdt}, active=${updated.active}`);
     await adapter.saveDb(db);
-    return jsonRes(200, { product: prod });
+    return jsonRes(200, { product: updated });
+  }
+
+  if (ownerProdPatch && method === 'DELETE') {
+    if (!isOwner) return jsonRes(403, { error: 'Verified Platform Owner access required.' });
+    const itemId = ownerProdPatch[1];
+    const existing = findEffectiveStoreProduct(db, itemId);
+    if (!existing) return jsonRes(404, { error: 'Store product not found.' });
+
+    db.storeProducts = db.storeProducts.filter((p) => p.id !== itemId);
+    if (!db.storeCatalogDeletedIds) db.storeCatalogDeletedIds = [];
+    if (!db.storeCatalogDeletedIds.includes(itemId)) {
+      db.storeCatalogDeletedIds.push(itemId);
+    }
+    if (db.storeCatalogOverrides && db.storeCatalogOverrides[itemId]) {
+      delete db.storeCatalogOverrides[itemId];
+    }
+    appendAuditLog(db, currentUser, 'store.product_deleted', 'store', itemId, existing.title, `Removed from store catalog`);
+    await adapter.saveDb(db);
+    return jsonRes(200, { deleted: true, id: itemId });
   }
 
   // Legacy Stripe Checkout compatibility
@@ -583,7 +815,8 @@ export async function handleCommunityRoutes(
       return jsonRes(400, { error: 'Enter a valid bKash Transaction ID (TrxID, 8–14 alphanumeric characters).' });
     }
     if (db.bkashOrders.some((o) => o.trxId === trxId && o.status !== 'REJECTED') ||
-        db.balanceDeposits.some((d) => d.trxId === trxId && d.status !== 'REJECTED')) {
+        db.balanceDeposits.some((d) => d.trxId === trxId && d.status !== 'REJECTED') ||
+        (db.topupOrders || []).some((t) => (t.trxId || '').toUpperCase() === trxId && t.status !== 'REJECTED')) {
       return jsonRes(409, { error: 'This bKash Transaction ID has already been submitted.' });
     }
 
@@ -601,8 +834,12 @@ export async function handleCommunityRoutes(
       itemTitle = `${rank.name} Rank`;
       amountBdt = rank.priceBdt;
     } else {
-      const prod = db.storeProducts.find((p) => p.id === itemId && p.active);
-      if (!prod) return jsonRes(404, { error: 'Store product not found.' });
+      const prod = findEffectiveStoreProduct(db, itemId);
+      if (!prod || !prod.active) return jsonRes(404, { error: 'Store product not found.' });
+      const isRepeatable = prod.category === 'boost_packs' || prod.category === 'nitro_plans';
+      if (!isRepeatable && (currentUser.ownedStoreItemIds || []).includes(prod.id)) {
+        return jsonRes(409, { error: 'You already own this item. Equip it from your Inventory!' });
+      }
       if (prod.isLimited && typeof prod.stock === 'number' && prod.stock <= 0) {
         return jsonRes(409, { error: 'This limited item is out of stock.' });
       }
@@ -722,12 +959,14 @@ export async function handleCommunityRoutes(
         buyer.ownedStoreItemIds.push(order.itemId);
       }
     } else if (order.itemType === 'rank') {
-      const prod = db.storeProducts.find((p) => p.grantRankId === order.itemId || p.id === order.itemId);
+      const prod = getEffectiveStoreCatalog(db).find(
+        (p) => p.grantRankId === order.itemId || p.id === order.itemId
+      );
       if (prod) {
         grantStoreProductToUser(db, buyer, prod, adapter);
       }
     } else {
-      const prod = db.storeProducts.find((p) => p.id === order.itemId);
+      const prod = findEffectiveStoreProduct(db, order.itemId);
       if (prod) grantStoreProductToUser(db, buyer, prod, adapter);
     }
 

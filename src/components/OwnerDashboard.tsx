@@ -8,8 +8,12 @@ import {
   CheckCircle2,
   Coins,
   Copy,
+  Download,
+  Edit3,
   Eye,
   EyeOff,
+  Flame,
+  Gem,
   Globe,
   KeyRound,
   LifeBuoy,
@@ -18,23 +22,30 @@ import {
   Megaphone,
   Menu,
   PauseCircle,
+  Plus,
   RefreshCw,
   Search,
+  Send,
   Shield,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Smartphone,
+  Sparkles,
   Trash2,
   Upload,
   Users,
+  X,
 } from 'lucide-react';
-import { api, resolveApkDownloadUrl } from '../lib/api';
+import { api, readFileAsDataUrl, resolveApkDownloadUrl } from '../lib/api';
+import { STORE_CATEGORIES } from '../shared/storeCatalog';
+import { TOPUP_CATEGORIES } from '../shared/topupCatalog';
 import type {
   ApkReleaseRecord,
   AuditLogRecord,
   BalanceDepositRequest,
   BkashPaymentOrder,
+  DecorationRarity,
   EmergencyAlertRecord,
   MarketplaceItemRecord,
   OwnerServerSummary,
@@ -46,15 +57,26 @@ import type {
   SecurityLogRecord,
   ServerStatus,
   ServerVisibility,
+  StoreCategoryId,
+  StoreProductRecord,
   SupportTicketRecord,
+  TopupCategoryId,
+  TopupOrderRecord,
+  TopupOrderStatus,
+  TopupPackageRecord,
+  TopupPaymentVerificationLog,
+  TopupSupplierPublicConfig,
   UserReportRecord,
 } from '../types';
 import { Avatar, RankBadges } from './Avatar';
+import { StoreItemThumbnail } from './DecorationRenderer';
 
 type OwnerTab =
   | 'servers'
   | 'roles'
   | 'ranks'
+  | 'decorations'
+  | 'topup'
   | 'bkash'
   | 'marketplace'
   | 'apk'
@@ -71,6 +93,7 @@ interface OwnerDashboardProps {
   onRanksUpdated?: (ranks: RankDefinition[]) => void;
   onApkUpdated?: (apk: ApkReleaseRecord | null) => void;
   onEmergencyChanged?: () => void;
+  onCatalogChanged?: () => void;
   initialTab?: OwnerTab;
 }
 
@@ -103,6 +126,7 @@ export function OwnerDashboard({
   onRanksUpdated,
   onApkUpdated,
   onEmergencyChanged,
+  onCatalogChanged,
   initialTab,
 }: OwnerDashboardProps) {
   const [statusInfo, setStatusInfo] = useState<OwnerStatusInfo | null>(null);
@@ -127,6 +151,7 @@ export function OwnerDashboard({
   const [localRanks, setLocalRanks] = useState<RankDefinition[]>(externalRanks || []);
   const [apkRelease, setApkRelease] = useState<ApkReleaseRecord | null>(null);
   const [emergencyAlerts, setEmergencyAlerts] = useState<EmergencyAlertRecord[]>([]);
+  const [storeProducts, setStoreProducts] = useState<StoreProductRecord[]>([]);
 
   const [loadingData, setLoadingData] = useState(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
@@ -156,6 +181,42 @@ export function OwnerDashboard({
   const [rankPurchasable, setRankPurchasable] = useState(true);
   const [rankDesc, setRankDesc] = useState('');
 
+  // Decoration Manager state
+  const [decSearch, setDecSearch] = useState('');
+  const [decCategoryFilter, setDecCategoryFilter] = useState<string>('all');
+  const [decRarityFilter, setDecRarityFilter] = useState<string>('all');
+  const [decPage, setDecPage] = useState(1);
+  const [decTitle, setDecTitle] = useState('');
+  const [decDesc, setDecDesc] = useState('');
+  const [decCategory, setDecCategory] = useState<StoreCategoryId>('avatar_frames');
+  const [decRarity, setDecRarity] = useState<DecorationRarity>('epic');
+  const [decCollection, setDecCollection] = useState('Owner Originals');
+  const [decPriceBdt, setDecPriceBdt] = useState('180');
+  const [decIsFree, setDecIsFree] = useState(false);
+  const [decAnimated, setDecAnimated] = useState(false);
+  const [decLimited, setDecLimited] = useState(false);
+  const [decStock, setDecStock] = useState('');
+  const [decPrimary, setDecPrimary] = useState('#6D5DF6');
+  const [decSecondary, setDecSecondary] = useState('#22D3EE');
+  const [decAccent, setDecAccent] = useState('#A78BFA');
+  const [decImageUrl, setDecImageUrl] = useState<string | null>(null);
+  const [decUploading, setDecUploading] = useState(false);
+
+  const [editingDec, setEditingDec] = useState<StoreProductRecord | null>(null);
+  const [editDecTitle, setEditDecTitle] = useState('');
+  const [editDecDesc, setEditDecDesc] = useState('');
+  const [editDecCategory, setEditDecCategory] = useState<StoreCategoryId>('avatar_frames');
+  const [editDecRarity, setEditDecRarity] = useState<DecorationRarity>('epic');
+  const [editDecCollection, setEditDecCollection] = useState('');
+  const [editDecPriceBdt, setEditDecPriceBdt] = useState('0');
+  const [editDecIsFree, setEditDecIsFree] = useState(false);
+  const [editDecActive, setEditDecActive] = useState(true);
+  const [editDecAnimated, setEditDecAnimated] = useState(false);
+  const [editDecLimited, setEditDecLimited] = useState(false);
+  const [editDecStock, setEditDecStock] = useState('');
+  const [editDecImageUrl, setEditDecImageUrl] = useState<string | null>(null);
+  const [editDecUploading, setEditDecUploading] = useState(false);
+
   // APK upload state
   const [apkVersion, setApkVersion] = useState('2.5.0');
   const [apkNotes, setApkNotes] = useState('');
@@ -175,6 +236,49 @@ export function OwnerDashboard({
   const [auditSearch, setAuditSearch] = useState('');
   const [auditActionFilter, setAuditActionFilter] = useState('');
 
+  // NEXORA TOPUP Owner state
+  const [topupPackages, setTopupPackages] = useState<TopupPackageRecord[]>([]);
+  const [topupOrders, setTopupOrders] = useState<TopupOrderRecord[]>([]);
+  const [topupLogs, setTopupLogs] = useState<TopupPaymentVerificationLog[]>([]);
+  const [topupSupplier, setTopupSupplier] = useState<TopupSupplierPublicConfig | null>(null);
+  const [topupStats, setTopupStats] = useState<{
+    totalPackages: number;
+    activePackages: number;
+    totalOrders: number;
+    awaitingVerification: number;
+    readyOrProcessing: number;
+    completedOrders: number;
+    failedOrRejected: number;
+    confirmedRevenueBdt: number;
+  } | null>(null);
+  const [topupOrderFilter, setTopupOrderFilter] = useState<'ALL' | TopupOrderStatus>('ALL');
+  const [topupPkgCategoryFilter, setTopupPkgCategoryFilter] = useState<'all' | TopupCategoryId>('all');
+  const [topupPkgSearch, setTopupPkgSearch] = useState('');
+  const [topupRejectReasonMap, setTopupRejectReasonMap] = useState<Record<string, string>>({});
+  const [topupFulfillModalOrder, setTopupFulfillModalOrder] = useState<TopupOrderRecord | null>(null);
+  const [topupFulfillStatus, setTopupFulfillStatus] = useState<'COMPLETED' | 'FAILED' | 'REFUNDED'>('COMPLETED');
+  const [topupFulfillRef, setTopupFulfillRef] = useState('');
+  const [topupFulfillVoucher, setTopupFulfillVoucher] = useState('');
+  const [topupFulfillNote, setTopupFulfillNote] = useState('');
+
+  const [topupSupEnabled, setTopupSupEnabled] = useState(false);
+  const [topupSupName, setTopupSupName] = useState('');
+  const [topupSupBaseUrl, setTopupSupBaseUrl] = useState('');
+  const [topupSupUidUrl, setTopupSupUidUrl] = useState('');
+  const [topupSupPartnerId, setTopupSupPartnerId] = useState('');
+  const [topupSupAutoDispatch, setTopupSupAutoDispatch] = useState(false);
+  const [topupSupApiKey, setTopupSupApiKey] = useState('');
+
+  const [newTopupCat, setNewTopupCat] = useState<TopupCategoryId>('uid_topup');
+  const [newTopupName, setNewTopupName] = useState('');
+  const [newTopupDiamonds, setNewTopupDiamonds] = useState('');
+  const [newTopupPrice, setNewTopupPrice] = useState('');
+  const [newTopupBadge, setNewTopupBadge] = useState('');
+  const [editingTopupPkg, setEditingTopupPkg] = useState<TopupPackageRecord | null>(null);
+  const [editTopupName, setEditTopupName] = useState('');
+  const [editTopupPrice, setEditTopupPrice] = useState('');
+  const [editTopupBadge, setEditTopupBadge] = useState('');
+
   const loadGateStatus = useCallback(async () => {
     setLoadingGate(true);
     try {
@@ -192,7 +296,7 @@ export function OwnerDashboard({
     setLoadingData(true);
     setBannerError(null);
     try {
-      const [srvRes, logRes, tktRes, secRes, mkRes] = await Promise.all([
+      const [srvRes, logRes, tktRes, secRes, mkRes, topRes] = await Promise.all([
         api.getOwnerServers({
           visibility: visibilityFilter,
           status: statusFilter,
@@ -205,6 +309,7 @@ export function OwnerDashboard({
         api.getOwnerSupportTickets(),
         api.getOwnerSecurity(),
         api.getMarketplace(),
+        api.getOwnerTopupOverview(),
       ]);
       setServers(srvRes.servers);
       setAuditLogs(logRes.logs);
@@ -213,15 +318,27 @@ export function OwnerDashboard({
       setSecurityLogs(secRes.securityLogs);
       setReports(secRes.reports);
       setMarketItems(mkRes.items);
+      setTopupPackages(topRes.packages);
+      setTopupOrders(topRes.orders);
+      setTopupLogs(topRes.logs);
+      setTopupSupplier(topRes.supplierConfig);
+      setTopupStats(topRes.stats);
+      setTopupSupEnabled(topRes.supplierConfig.enabled);
+      setTopupSupName(topRes.supplierConfig.providerName);
+      setTopupSupBaseUrl(topRes.supplierConfig.apiBaseUrl);
+      setTopupSupUidUrl(topRes.supplierConfig.uidLookupUrl);
+      setTopupSupPartnerId(topRes.supplierConfig.partnerId);
+      setTopupSupAutoDispatch(topRes.supplierConfig.autoSubmitOnApproval);
 
       if (statusInfo.canManageRoles) {
-        const [usrRes, payRes, depRes, rnkRes, apkRes, emgRes] = await Promise.all([
+        const [usrRes, payRes, depRes, rnkRes, apkRes, emgRes, catRes] = await Promise.all([
           api.getOwnerUsers(),
           api.getOwnerPayments(),
           api.getOwnerDeposits(),
           api.getRanks(),
           api.getLatestApk(),
           api.getOwnerEmergencyAlerts(),
+          api.getStoreCatalog(),
         ]);
         setUsers(usrRes.users);
         setBkashOrders(payRes.orders);
@@ -230,6 +347,7 @@ export function OwnerDashboard({
         setLocalRanks(rnkRes.ranks);
         setApkRelease(apkRes.apkRelease);
         setEmergencyAlerts(emgRes.alerts);
+        setStoreProducts(catRes.products);
       }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Unable to load dashboard data.');
@@ -590,6 +708,304 @@ export function OwnerDashboard({
     }
   }
 
+  async function handleDecImagePick(file: File | undefined, mode: 'create' | 'edit') {
+    if (!file) return;
+    setBannerError(null);
+    if (mode === 'create') setDecUploading(true);
+    else setEditDecUploading(true);
+    try {
+      const dataUrl = await readFileAsDataUrl(file, 10);
+      const uploaded = await api.uploadImage(dataUrl, 'store');
+      if (mode === 'create') setDecImageUrl(uploaded.url);
+      else setEditDecImageUrl(uploaded.url);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to upload decoration image.');
+    } finally {
+      if (mode === 'create') setDecUploading(false);
+      else setEditDecUploading(false);
+    }
+  }
+
+  async function handleCreateDecoration(e: FormEvent) {
+    e.preventDefault();
+    setBannerError(null);
+    setActionBusyId('create-dec');
+    try {
+      const numericPrice = decIsFree ? 0 : Math.max(0, Math.round(Number(decPriceBdt) || 0));
+      const numericStock = decLimited && Number(decStock) > 0 ? Math.round(Number(decStock)) : null;
+      const res = await api.createStoreProduct({
+        title: decTitle.trim(),
+        description: decDesc.trim(),
+        category: decCategory,
+        rarity: decRarity,
+        collection: decCollection.trim() || 'Owner Originals',
+        priceBdt: numericPrice,
+        isFree: decIsFree || numericPrice === 0,
+        animated: decAnimated || decCategory === 'animated_frames' || decCategory === 'animated_banners',
+        isLimited: decLimited,
+        stock: numericStock,
+        imageUrl: decImageUrl,
+        primary: decPrimary,
+        secondary: decSecondary,
+        accent: decAccent,
+      });
+      setStoreProducts((prev) => [res.product, ...prev]);
+      setDecTitle('');
+      setDecDesc('');
+      setDecImageUrl(null);
+      setDecStock('');
+      setNotice(`Decoration "${res.product.title}" published to Store.`);
+      onCatalogChanged?.();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to create decoration.');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  function handleOpenEditDec(item: StoreProductRecord) {
+    setEditingDec(item);
+    setEditDecTitle(item.title);
+    setEditDecDesc(item.description);
+    setEditDecCategory(item.category);
+    setEditDecRarity(item.rarity || 'premium');
+    setEditDecCollection(item.collection || '');
+    setEditDecPriceBdt(String(item.priceBdt));
+    setEditDecIsFree(Boolean(item.isFree || item.priceBdt === 0));
+    setEditDecActive(item.active);
+    setEditDecAnimated(Boolean(item.animated));
+    setEditDecLimited(Boolean(item.isLimited));
+    setEditDecStock(item.stock !== null && item.stock !== undefined ? String(item.stock) : '');
+    setEditDecImageUrl(item.imageUrl || null);
+  }
+
+  async function handleSaveEditDec(e: FormEvent) {
+    e.preventDefault();
+    if (!editingDec) return;
+    setBannerError(null);
+    setActionBusyId(editingDec.id);
+    try {
+      const numericPrice = editDecIsFree ? 0 : Math.max(0, Math.round(Number(editDecPriceBdt) || 0));
+      const numericStock = editDecLimited && Number(editDecStock) > 0 ? Math.round(Number(editDecStock)) : null;
+      const res = await api.updateStoreProduct(editingDec.id, {
+        title: editDecTitle.trim(),
+        description: editDecDesc.trim(),
+        category: editDecCategory,
+        rarity: editDecRarity,
+        collection: editDecCollection.trim(),
+        priceBdt: numericPrice,
+        isFree: editDecIsFree || numericPrice === 0,
+        active: editDecActive,
+        animated: editDecAnimated,
+        isLimited: editDecLimited,
+        stock: numericStock,
+        imageUrl: editDecImageUrl,
+      });
+      setStoreProducts((prev) => prev.map((p) => (p.id === editingDec.id ? res.product : p)));
+      setEditingDec(null);
+      setNotice(`Updated "${res.product.title}".`);
+      onCatalogChanged?.();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to update decoration.');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  async function handleToggleDecActive(item: StoreProductRecord) {
+    setActionBusyId(item.id);
+    setBannerError(null);
+    try {
+      const res = await api.updateStoreProduct(item.id, { active: !item.active });
+      setStoreProducts((prev) => prev.map((p) => (p.id === item.id ? res.product : p)));
+      setNotice(`${res.product.title} is now ${res.product.active ? 'active' : 'disabled'}.`);
+      onCatalogChanged?.();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to toggle item status.');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  async function handleDeleteDec(item: StoreProductRecord) {
+    setActionBusyId(item.id);
+    setBannerError(null);
+    try {
+      await api.deleteStoreProduct(item.id);
+      setStoreProducts((prev) => prev.filter((p) => p.id !== item.id));
+      setNotice(`Removed "${item.title}" from store catalog.`);
+      onCatalogChanged?.();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to remove decoration.');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  async function handleTopupVerify(orderId: string, decision: 'approve' | 'reject') {
+    setActionBusyId(orderId);
+    setBannerError(null);
+    try {
+      const reason = topupRejectReasonMap[orderId]?.trim() || 'bKash transaction could not be verified.';
+      const res = await api.verifyOwnerTopupPayment(orderId, decision, decision === 'reject' ? reason : undefined);
+      setNotice(
+        decision === 'approve'
+          ? `Approved bKash payment for ${res.order.orderRef}.${res.dispatchMessage ? ` ${res.dispatchMessage}` : ''}`
+          : `Rejected order ${res.order.orderRef}.`
+      );
+      await loadDashboardData();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Failed to update top-up verification.');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  async function handleTopupDispatch(order: TopupOrderRecord) {
+    setActionBusyId(order.id);
+    setBannerError(null);
+    try {
+      const res = await api.dispatchOwnerTopupOrder(order.id, order.status === 'FAILED' || order.status === 'PROCESSING');
+      setNotice(`Dispatched ${res.order.orderRef} -> status ${res.order.status}.`);
+      await loadDashboardData();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Supplier API dispatch failed.');
+      await loadDashboardData();
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  async function handleTopupReconcileSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!topupFulfillModalOrder) return;
+    setActionBusyId(topupFulfillModalOrder.id);
+    setBannerError(null);
+    try {
+      const res = await api.updateOwnerTopupOrderStatus(topupFulfillModalOrder.id, {
+        status: topupFulfillStatus,
+        note: topupFulfillNote.trim() || undefined,
+        supplierOrderRef: topupFulfillRef.trim() || undefined,
+        voucherCode: topupFulfillVoucher.trim() || undefined,
+      });
+      setTopupFulfillModalOrder(null);
+      setTopupFulfillRef('');
+      setTopupFulfillVoucher('');
+      setTopupFulfillNote('');
+      setNotice(`Order ${res.order.orderRef} updated to ${res.order.status}.`);
+      await loadDashboardData();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to update order status.');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  async function handleSaveTopupSupplier(e: FormEvent) {
+    e.preventDefault();
+    setActionBusyId('topup-supplier');
+    setBannerError(null);
+    try {
+      const res = await api.saveOwnerTopupSupplier({
+        enabled: topupSupEnabled,
+        providerName: topupSupName,
+        apiBaseUrl: topupSupBaseUrl,
+        uidLookupUrl: topupSupUidUrl,
+        partnerId: topupSupPartnerId,
+        autoSubmitOnApproval: topupSupAutoDispatch,
+        apiKey: topupSupApiKey.trim() || undefined,
+      });
+      setTopupSupplier(res.supplierConfig);
+      setTopupSupApiKey('');
+      setNotice('Saved Free Fire Top-Up Supplier API settings.');
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to save supplier configuration.');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  async function handleCreateTopupPackage(e: FormEvent) {
+    e.preventDefault();
+    setActionBusyId('topup-create-pkg');
+    setBannerError(null);
+    try {
+      const res = await api.createOwnerTopupPackage({
+        category: newTopupCat,
+        name: newTopupName.trim(),
+        diamonds: newTopupDiamonds.trim() ? Math.round(Number(newTopupDiamonds)) : null,
+        priceBdt: Math.round(Number(newTopupPrice)),
+        badge: newTopupBadge.trim() || null,
+      });
+      setNewTopupName('');
+      setNewTopupDiamonds('');
+      setNewTopupPrice('');
+      setNewTopupBadge('');
+      setNotice(`Added top-up package "${res.package.name}" (৳${res.package.priceBdt}).`);
+      await loadDashboardData();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to add top-up package.');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  async function handleSaveTopupPkgEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!editingTopupPkg) return;
+    setActionBusyId(editingTopupPkg.id);
+    setBannerError(null);
+    try {
+      const res = await api.updateOwnerTopupPackage(editingTopupPkg.id, {
+        name: editTopupName.trim(),
+        priceBdt: Math.round(Number(editTopupPrice)),
+        badge: editTopupBadge.trim() || null,
+      });
+      setEditingTopupPkg(null);
+      setNotice(`Updated "${res.package.name}" to ৳${res.package.priceBdt}.`);
+      await loadDashboardData();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to update package.');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  async function handleToggleTopupPkgActive(pkg: TopupPackageRecord) {
+    setActionBusyId(pkg.id);
+    setBannerError(null);
+    try {
+      const res = await api.updateOwnerTopupPackage(pkg.id, { active: !pkg.active });
+      setTopupPackages((prev) => prev.map((p) => (p.id === pkg.id ? res.package : p)));
+      setNotice(`${res.package.name} is now ${res.package.active ? 'active' : 'disabled'}.`);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to toggle top-up package.');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  async function handleExportTopupCsv() {
+    setActionBusyId('topup-export');
+    try {
+      const res = await api.exportOwnerTopupOrders();
+      const blob = new Blob([res.csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = res.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setNotice(`Exported ${res.filename}.`);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Failed to export top-up CSV.');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
   if (loadingGate) {
     return (
       <div className="flex-1 bg-[#1B1C21] flex items-center justify-center text-zinc-300">
@@ -768,6 +1184,12 @@ export function OwnerDashboard({
             { id: 'servers', label: 'Servers', icon: Globe },
             { id: 'roles', label: 'Users & Roles', icon: Users },
             { id: 'ranks', label: `Ranks (${localRanks.length})`, icon: Award },
+            { id: 'decorations', label: `Decorations (${storeProducts.length})`, icon: Sparkles },
+            {
+              id: 'topup',
+              label: `NEXORA TOPUP (${topupStats?.awaitingVerification ?? 0})`,
+              icon: Gem,
+            },
             { id: 'bkash', label: `bKash & Deposits (${pendingBkashCount})`, icon: Smartphone },
             { id: 'marketplace', label: 'Marketplace Review', icon: ShoppingBag },
             { id: 'apk', label: 'Android APK', icon: Upload },
@@ -1837,6 +2259,1105 @@ export function OwnerDashboard({
             </div>
           </div>
         )}
+
+        {/* Decorations & Store Catalog Manager Tab */}
+        {activeTab === 'decorations' && (() => {
+          const PAGE_SIZE = 24;
+          const q = decSearch.trim().toLowerCase();
+          const filtered = storeProducts.filter((p) => {
+            if (decCategoryFilter !== 'all' && p.category !== decCategoryFilter) return false;
+            if (decRarityFilter !== 'all' && (p.rarity || 'common') !== decRarityFilter) return false;
+            if (q) {
+              return (
+                p.title.toLowerCase().includes(q) ||
+                p.id.toLowerCase().includes(q) ||
+                (p.collection || '').toLowerCase().includes(q)
+              );
+            }
+            return true;
+          });
+          const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+          const safePage = Math.min(decPage, totalPages);
+          const pageItems = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+          return (
+            <div className="space-y-5">
+              {!statusInfo.canManageRoles ? (
+                <div className="p-6 rounded-xl bg-[#16171B] text-xs text-zinc-400">
+                  Only the Verified Platform Owner can create, price, upload, edit, or delete store decorations.
+                </div>
+              ) : (
+                <>
+                  {/* Create Custom Decoration Form */}
+                  <form
+                    onSubmit={handleCreateDecoration}
+                    className="p-4 sm:p-5 rounded-xl bg-[#16171B] border border-white/[0.06] space-y-3.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-display font-bold text-sm text-white flex items-center gap-2">
+                        <Plus className="w-4 h-4 text-[#22D3EE]" />
+                        <span>Add New Decoration / Cosmetic Item</span>
+                      </div>
+                      <span className="font-mono-tabular text-[11px] text-zinc-400">
+                        Total Catalog: {storeProducts.length} items
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        maxLength={80}
+                        value={decTitle}
+                        onChange={(e) => setDecTitle(e.target.value)}
+                        placeholder="Decoration title (e.g. Celestial Crown)"
+                        className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                      />
+                      <select
+                        value={decCategory}
+                        onChange={(e) => setDecCategory(e.target.value as StoreCategoryId)}
+                        className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                      >
+                        {STORE_CATEGORIES.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={decRarity}
+                        onChange={(e) => setDecRarity(e.target.value as DecorationRarity)}
+                        className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                      >
+                        <option value="free">Free</option>
+                        <option value="premium">Premium</option>
+                        <option value="epic">Epic</option>
+                        <option value="legendary">Legendary</option>
+                        <option value="exclusive">Exclusive</option>
+                        <option value="limited">Limited</option>
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                      <input
+                        type="text"
+                        required
+                        minLength={3}
+                        maxLength={180}
+                        value={decDesc}
+                        onChange={(e) => setDecDesc(e.target.value)}
+                        placeholder="Description shown in store preview..."
+                        className="sm:col-span-2 px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                      />
+                      <input
+                        type="text"
+                        value={decCollection}
+                        onChange={(e) => setDecCollection(e.target.value)}
+                        placeholder="Collection name"
+                        className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={decIsFree}
+                          value={decIsFree ? '0' : decPriceBdt}
+                          onChange={(e) => setDecPriceBdt(e.target.value)}
+                          placeholder="Price BDT"
+                          className="w-full px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white disabled:opacity-50 font-mono-tabular"
+                        />
+                        <label className="flex items-center gap-1 text-zinc-300 whitespace-nowrap cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={decIsFree}
+                            onChange={(e) => setDecIsFree(e.target.checked)}
+                            className="accent-[#6D5DF6]"
+                          />
+                          <span>Free</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4 pt-1">
+                      <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                        <span>Primary</span>
+                        <input
+                          type="color"
+                          value={decPrimary}
+                          onChange={(e) => setDecPrimary(e.target.value)}
+                          className="w-7 h-6 rounded bg-transparent cursor-pointer"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                        <span>Secondary</span>
+                        <input
+                          type="color"
+                          value={decSecondary}
+                          onChange={(e) => setDecSecondary(e.target.value)}
+                          className="w-7 h-6 rounded bg-transparent cursor-pointer"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                        <span>Accent</span>
+                        <input
+                          type="color"
+                          value={decAccent}
+                          onChange={(e) => setDecAccent(e.target.value)}
+                          className="w-7 h-6 rounded bg-transparent cursor-pointer"
+                        />
+                      </label>
+
+                      <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={decAnimated}
+                          onChange={(e) => setDecAnimated(e.target.checked)}
+                          className="accent-[#22D3EE]"
+                        />
+                        <span>Animated</span>
+                      </label>
+
+                      <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={decLimited}
+                          onChange={(e) => setDecLimited(e.target.checked)}
+                          className="accent-amber-400"
+                        />
+                        <span>Limited Stock</span>
+                      </label>
+
+                      {decLimited && (
+                        <input
+                          type="number"
+                          min={1}
+                          value={decStock}
+                          onChange={(e) => setDecStock(e.target.value)}
+                          placeholder="Stock qty"
+                          className="w-24 px-2.5 py-1.5 rounded-lg bg-[#111214] border border-white/10 text-white font-mono-tabular"
+                        />
+                      )}
+
+                      <label className="px-3 py-1.5 rounded-lg bg-[#212329] hover:bg-[#2A2D35] border border-white/10 text-zinc-200 flex items-center gap-1.5 cursor-pointer">
+                        {decUploading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#22D3EE]" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5 text-[#22D3EE]" />
+                        )}
+                        <span>{decImageUrl ? 'Replace Image / GIF' : 'Upload Image / GIF'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          onChange={(e) => {
+                            void handleDecImagePick(e.target.files?.[0], 'create');
+                            e.target.value = '';
+                          }}
+                          className="sr-only"
+                        />
+                      </label>
+
+                      {decImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setDecImageUrl(null)}
+                          className="text-rose-300 hover:underline cursor-pointer"
+                        >
+                          Clear image
+                        </button>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={actionBusyId === 'create-dec' || decUploading}
+                        className="ml-auto px-4 py-2 rounded-lg bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {actionBusyId === 'create-dec' ? 'Publishing...' : 'Create Decoration'}
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Catalog Search & Filter Bar */}
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                    <div className="relative flex-1 max-w-sm">
+                      <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={decSearch}
+                        onChange={(e) => {
+                          setDecSearch(e.target.value);
+                          setDecPage(1);
+                        }}
+                        placeholder="Search by title, ID, or collection..."
+                        className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#16171B] border border-white/[0.08] text-xs text-white"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <select
+                        value={decCategoryFilter}
+                        onChange={(e) => {
+                          setDecCategoryFilter(e.target.value);
+                          setDecPage(1);
+                        }}
+                        className="px-3 py-2 rounded-xl bg-[#16171B] border border-white/[0.08] text-white"
+                      >
+                        <option value="all">All Categories ({storeProducts.length})</option>
+                        {STORE_CATEGORIES.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={decRarityFilter}
+                        onChange={(e) => {
+                          setDecRarityFilter(e.target.value);
+                          setDecPage(1);
+                        }}
+                        className="px-3 py-2 rounded-xl bg-[#16171B] border border-white/[0.08] text-white"
+                      >
+                        <option value="all">All Rarities</option>
+                        <option value="free">Free</option>
+                        <option value="premium">Premium</option>
+                        <option value="epic">Epic</option>
+                        <option value="legendary">Legendary</option>
+                        <option value="exclusive">Exclusive</option>
+                        <option value="limited">Limited</option>
+                      </select>
+                      <span className="font-mono-tabular text-zinc-400">
+                        {filtered.length} matching
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Catalog Items Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                    {pageItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className={`p-3.5 rounded-xl bg-[#16171B] border flex flex-col justify-between gap-3 text-xs ${
+                          item.active ? 'border-white/[0.07]' : 'border-rose-500/25 opacity-65'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="w-20 shrink-0 flex justify-center">
+                            <StoreItemThumbnail item={item} />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-white truncate">{item.title}</span>
+                              <span className="font-mono-tabular font-semibold text-[#22D3EE] shrink-0">
+                                {item.isFree || item.priceBdt === 0 ? 'FREE' : `৳${item.priceBdt}`}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-zinc-400 truncate">
+                              {item.category.replace(/_/g, ' ')} · {item.rarity || 'standard'}
+                              {item.collection ? ` · ${item.collection}` : ''}
+                            </div>
+                            <div className="text-[10px] font-mono-tabular text-zinc-500 truncate">
+                              {item.id}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.05]">
+                          <span className={item.active ? 'text-emerald-400' : 'text-rose-400'}>
+                            {item.active ? 'Active' : 'Disabled'}
+                            {item.isLimited && item.stock !== null && item.stock !== undefined
+                              ? ` · Stock ${item.stock}`
+                              : ''}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditDec(item)}
+                              className="px-2.5 py-1 rounded-lg bg-[#212329] hover:bg-[#2A2D35] border border-white/10 text-zinc-200 flex items-center gap-1 cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionBusyId === item.id}
+                              onClick={() => void handleToggleDecActive(item)}
+                              className="px-2.5 py-1 rounded-lg bg-[#212329] hover:bg-[#2A2D35] border border-white/10 text-zinc-300 cursor-pointer"
+                            >
+                              {item.active ? 'Disable' : 'Enable'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionBusyId === item.id}
+                              onClick={() => void handleDeleteDec(item)}
+                              title="Remove item"
+                              className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Pagination */}
+                  {totalPages > 1 && (
+                    <div className="flex items-center justify-between pt-2 text-xs">
+                      <button
+                        type="button"
+                        disabled={safePage <= 1}
+                        onClick={() => setDecPage((p) => Math.max(1, p - 1))}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#16171B] border border-white/10 text-zinc-200 disabled:opacity-40 cursor-pointer"
+                      >
+                        Previous
+                      </button>
+                      <span className="font-mono-tabular text-zinc-400">
+                        Page {safePage} of {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setDecPage((p) => Math.min(totalPages, p + 1))}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#16171B] border border-white/10 text-zinc-200 disabled:opacity-40 cursor-pointer"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Edit Decoration Modal */}
+                  {editingDec && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+                      <form
+                        onSubmit={handleSaveEditDec}
+                        className="w-full max-w-lg rounded-2xl bg-[#18191D] border border-white/10 p-5 space-y-3.5 text-xs shadow-2xl"
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="font-display font-bold text-sm text-white">
+                            Edit Decoration · <span className="font-mono-tabular text-[#22D3EE]">{editingDec.id}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setEditingDec(null)}
+                            className="p-1 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <input
+                            type="text"
+                            required
+                            value={editDecTitle}
+                            onChange={(e) => setEditDecTitle(e.target.value)}
+                            placeholder="Title"
+                            className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                          />
+                          <select
+                            value={editDecCategory}
+                            onChange={(e) => setEditDecCategory(e.target.value as StoreCategoryId)}
+                            className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                          >
+                            {STORE_CATEGORIES.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <textarea
+                          rows={2}
+                          required
+                          value={editDecDesc}
+                          onChange={(e) => setEditDecDesc(e.target.value)}
+                          placeholder="Description"
+                          className="w-full px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                        />
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                          <select
+                            value={editDecRarity}
+                            onChange={(e) => setEditDecRarity(e.target.value as DecorationRarity)}
+                            className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                          >
+                            <option value="free">Free</option>
+                            <option value="premium">Premium</option>
+                            <option value="epic">Epic</option>
+                            <option value="legendary">Legendary</option>
+                            <option value="exclusive">Exclusive</option>
+                            <option value="limited">Limited</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={editDecCollection}
+                            onChange={(e) => setEditDecCollection(e.target.value)}
+                            placeholder="Collection"
+                            className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            disabled={editDecIsFree}
+                            value={editDecIsFree ? '0' : editDecPriceBdt}
+                            onChange={(e) => setEditDecPriceBdt(e.target.value)}
+                            placeholder="Price BDT"
+                            className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white font-mono-tabular disabled:opacity-50"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-4">
+                          <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editDecIsFree}
+                              onChange={(e) => setEditDecIsFree(e.target.checked)}
+                              className="accent-[#6D5DF6]"
+                            />
+                            <span>Free Item</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editDecActive}
+                              onChange={(e) => setEditDecActive(e.target.checked)}
+                              className="accent-emerald-500"
+                            />
+                            <span>Active</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editDecAnimated}
+                              onChange={(e) => setEditDecAnimated(e.target.checked)}
+                              className="accent-[#22D3EE]"
+                            />
+                            <span>Animated</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editDecLimited}
+                              onChange={(e) => setEditDecLimited(e.target.checked)}
+                              className="accent-amber-400"
+                            />
+                            <span>Limited</span>
+                          </label>
+                          {editDecLimited && (
+                            <input
+                              type="number"
+                              min={0}
+                              value={editDecStock}
+                              onChange={(e) => setEditDecStock(e.target.value)}
+                              placeholder="Stock"
+                              className="w-20 px-2.5 py-1 rounded-lg bg-[#111214] border border-white/10 text-white font-mono-tabular"
+                            />
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                          <label className="px-3 py-1.5 rounded-lg bg-[#212329] hover:bg-[#2A2D35] border border-white/10 text-zinc-200 flex items-center gap-1.5 cursor-pointer">
+                            {editDecUploading ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#22D3EE]" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5 text-[#22D3EE]" />
+                            )}
+                            <span>{editDecImageUrl ? 'Change Image / GIF' : 'Upload Image / GIF'}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/gif"
+                              onChange={(e) => {
+                                void handleDecImagePick(e.target.files?.[0], 'edit');
+                                e.target.value = '';
+                              }}
+                              className="sr-only"
+                            />
+                          </label>
+                          {editDecImageUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setEditDecImageUrl(null)}
+                              className="text-rose-300 hover:underline cursor-pointer"
+                            >
+                              Revert to vector artwork
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex justify-end gap-2 pt-3 border-t border-white/[0.06]">
+                          <button
+                            type="button"
+                            onClick={() => setEditingDec(null)}
+                            className="px-3.5 py-2 text-zinc-400 hover:text-white cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={actionBusyId === editingDec.id || editDecUploading}
+                            className="px-4 py-2 rounded-lg bg-[#6D5DF6] text-white font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {actionBusyId === editingDec.id ? 'Saving...' : 'Save Changes'}
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* NEXORA TOPUP Manager Tab */}
+        {activeTab === 'topup' && (() => {
+          const filteredTopupOrders = topupOrders.filter((o) =>
+            topupOrderFilter === 'ALL' ? true : o.status === topupOrderFilter
+          );
+          const q = topupPkgSearch.trim().toLowerCase();
+          const filteredTopupPackages = topupPackages.filter((p) => {
+            if (topupPkgCategoryFilter !== 'all' && p.category !== topupPkgCategoryFilter) return false;
+            if (q && !p.name.toLowerCase().includes(q) && !p.id.toLowerCase().includes(q)) return false;
+            return true;
+          });
+
+          return (
+            <div className="space-y-6 text-xs">
+              {/* Top-Up Revenue & Queue KPIs */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 flex-1">
+                  <div className="p-3.5 rounded-xl bg-[#16171B] border border-white/[0.06]">
+                    <div className="text-zinc-400">Awaiting bKash Check</div>
+                    <div className="mt-1 text-xl font-display font-bold font-mono-tabular text-[#22D3EE]">
+                      {topupStats?.awaitingVerification ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-[#16171B] border border-white/[0.06]">
+                    <div className="text-zinc-400">Ready / Processing</div>
+                    <div className="mt-1 text-xl font-display font-bold font-mono-tabular text-amber-300">
+                      {topupStats?.readyOrProcessing ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-[#16171B] border border-white/[0.06]">
+                    <div className="text-zinc-400">Completed Top-Ups</div>
+                    <div className="mt-1 text-xl font-display font-bold font-mono-tabular text-emerald-400">
+                      {topupStats?.completedOrders ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-[#16171B] border border-white/[0.06]">
+                    <div className="text-zinc-400">Confirmed Revenue</div>
+                    <div className="mt-1 text-xl font-display font-bold font-mono-tabular text-white">
+                      ৳{(topupStats?.confirmedRevenueBdt ?? 0).toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={actionBusyId === 'topup-export'}
+                  onClick={() => void handleExportTopupCsv()}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-[#212329] hover:bg-[#2A2D35] border border-white/10 text-zinc-100 font-semibold flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-[#22D3EE]" />
+                  <span>Export Orders CSV</span>
+                </button>
+              </div>
+
+              {/* Orders & Manual bKash Verification Queue */}
+              <div className="p-4 rounded-xl bg-[#16171B] border border-white/[0.06] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-display font-bold text-sm text-white flex items-center gap-2">
+                    <Flame className="w-4 h-4 text-[#22D3EE]" />
+                    <span>Top-Up Orders & bKash Verification Queue ({filteredTopupOrders.length})</span>
+                  </div>
+                  <select
+                    value={topupOrderFilter}
+                    onChange={(e) => setTopupOrderFilter(e.target.value as 'ALL' | TopupOrderStatus)}
+                    className="px-3 py-1.5 rounded-lg bg-[#111214] border border-white/10 text-white"
+                  >
+                    <option value="ALL">All Statuses ({topupOrders.length})</option>
+                    <option value="PAYMENT_SUBMITTED">Payment Submitted</option>
+                    <option value="PAYMENT_VERIFIED">Payment Verified (Ready)</option>
+                    <option value="PROCESSING">Processing</option>
+                    <option value="COMPLETED">Completed</option>
+                    <option value="FAILED">Failed</option>
+                    <option value="REJECTED">Rejected</option>
+                    <option value="PENDING_PAYMENT">Pending Payment</option>
+                    <option value="REFUNDED">Refunded</option>
+                  </select>
+                </div>
+
+                {filteredTopupOrders.length === 0 ? (
+                  <div className="p-6 text-center text-zinc-500">
+                    No Free Fire top-up orders match this filter.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {filteredTopupOrders.map((ord) => (
+                      <div
+                        key={ord.id}
+                        className="p-3.5 rounded-xl bg-[#111214] border border-white/[0.06] space-y-2"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono-tabular font-bold text-[#22D3EE]">{ord.orderRef}</span>
+                              <span className="font-bold text-white">{ord.packageName}</span>
+                              {ord.quantity > 1 && (
+                                <span className="font-mono-tabular text-zinc-400">×{ord.quantity}</span>
+                              )}
+                              <span className="text-zinc-400">· Buyer: {ord.username}</span>
+                            </div>
+                            <div className="text-zinc-400 mt-0.5">
+                              {formatTimestamp(ord.createdAt)}
+                              {ord.playerUid ? ` · Player UID: ${ord.playerUid}` : ' · Voucher Order'}
+                              {ord.verifiedPlayerName ? ` (${ord.verifiedPlayerName})` : ''}
+                              {ord.trxId ? ` · Sender ${ord.senderNumber} · TrxID ${ord.trxId}` : ''}
+                            </div>
+                            {ord.supplierError && (
+                              <div className="text-rose-300 mt-1">Supplier notice: {ord.supplierError}</div>
+                            )}
+                            {ord.supplierVoucherCode && (
+                              <div className="text-emerald-300 mt-1 font-mono-tabular">
+                                Voucher: {ord.supplierVoucherCode}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="text-right">
+                            <div className="font-mono-tabular font-bold text-sm text-white">
+                              ৳{ord.totalAmountBdt.toLocaleString()}
+                            </div>
+                            <div className="font-mono-tabular text-[11px] text-[#22D3EE]">
+                              {ord.status} · {ord.deliveryStatus}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.05]">
+                          {ord.status === 'PAYMENT_SUBMITTED' && (
+                            <div className="flex flex-wrap items-center gap-2 w-full">
+                              <button
+                                type="button"
+                                disabled={actionBusyId === ord.id}
+                                onClick={() => void handleTopupVerify(ord.id, 'approve')}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                Approve bKash
+                              </button>
+                              <input
+                                type="text"
+                                value={topupRejectReasonMap[ord.id] || ''}
+                                onChange={(e) =>
+                                  setTopupRejectReasonMap((prev) => ({ ...prev, [ord.id]: e.target.value }))
+                                }
+                                placeholder="Reject reason (if rejecting)..."
+                                className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg bg-[#16171B] border border-white/10 text-white"
+                              />
+                              <button
+                                type="button"
+                                disabled={actionBusyId === ord.id}
+                                onClick={() => void handleTopupVerify(ord.id, 'reject')}
+                                className="px-3 py-1.5 rounded-lg bg-rose-600/30 hover:bg-rose-600/50 text-rose-200 font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                Reject Payment
+                              </button>
+                            </div>
+                          )}
+
+                          {statusInfo.canManageRoles &&
+                            (ord.status === 'PAYMENT_VERIFIED' ||
+                              ord.status === 'FAILED' ||
+                              ord.status === 'PROCESSING') && (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={actionBusyId === ord.id}
+                                  onClick={() => void handleTopupDispatch(ord)}
+                                  className="px-3 py-1.5 rounded-lg bg-[#3B82F6] hover:bg-[#2563EB] text-white font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Send className="w-3.5 h-3.5" />
+                                  <span>
+                                    {ord.status === 'FAILED' ? 'Retry Supplier API' : 'Dispatch Supplier API'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTopupFulfillModalOrder(ord);
+                                    setTopupFulfillStatus('COMPLETED');
+                                    setTopupFulfillRef(ord.supplierOrderRef || '');
+                                    setTopupFulfillVoucher(ord.supplierVoucherCode || '');
+                                    setTopupFulfillNote('');
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-[#212329] hover:bg-[#2A2D35] border border-white/10 text-zinc-100 font-semibold cursor-pointer"
+                                >
+                                  Update / Fulfill Status
+                                </button>
+                              </div>
+                            )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Authorized Supplier API Configuration (Owner Only) */}
+              {statusInfo.canManageRoles && (
+                <form
+                  onSubmit={handleSaveTopupSupplier}
+                  className="p-4 sm:p-5 rounded-xl bg-[#16171B] border border-white/[0.06] space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-display font-bold text-sm text-white">
+                      Authorized Top-Up Supplier API Configuration
+                    </div>
+                    <span className={topupSupplier?.hasApiKey ? 'text-emerald-400 font-semibold' : 'text-amber-300 font-semibold'}>
+                      {topupSupplier?.hasApiKey ? 'API Key Saved Server-Side' : 'External Supplier Credentials Not Configured'}
+                    </span>
+                  </div>
+                  <p className="text-zinc-400">
+                    Orders remain safely in PAYMENT_VERIFIED until a real authorized supplier API delivers them or you record verified fulfillment/refund manually. Keys are stored server-side only and never returned to clients.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      value={topupSupName}
+                      onChange={(e) => setTopupSupName(e.target.value)}
+                      placeholder="Provider Name (e.g. Authorized Partner)"
+                      className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                    />
+                    <input
+                      type="url"
+                      value={topupSupBaseUrl}
+                      onChange={(e) => setTopupSupBaseUrl(e.target.value)}
+                      placeholder="Supplier Orders Base URL (https://...)"
+                      className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                    />
+                    <input
+                      type="url"
+                      value={topupSupUidUrl}
+                      onChange={(e) => setTopupSupUidUrl(e.target.value)}
+                      placeholder="UID Lookup Endpoint URL (optional)"
+                      className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                    />
+                    <input
+                      type="text"
+                      value={topupSupPartnerId}
+                      onChange={(e) => setTopupSupPartnerId(e.target.value)}
+                      placeholder="Partner / Merchant ID (optional)"
+                      className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                    />
+                    <input
+                      type="password"
+                      value={topupSupApiKey}
+                      onChange={(e) => setTopupSupApiKey(e.target.value)}
+                      placeholder={topupSupplier?.hasApiKey ? 'Enter new API key to replace...' : 'Supplier API Key'}
+                      className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                    />
+                    <div className="flex items-center gap-4 px-2">
+                      <label className="flex items-center gap-1.5 text-zinc-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={topupSupEnabled}
+                          onChange={(e) => setTopupSupEnabled(e.target.checked)}
+                          className="accent-[#22D3EE]"
+                        />
+                        <span>Enable API</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 text-zinc-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={topupSupAutoDispatch}
+                          onChange={(e) => setTopupSupAutoDispatch(e.target.checked)}
+                          className="accent-[#6D5DF6]"
+                        />
+                        <span>Auto-submit</span>
+                      </label>
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={actionBusyId === 'topup-supplier'}
+                      className="px-4 py-2 rounded-lg bg-[#6D5DF6] hover:bg-[#7A6BF8] text-white font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {actionBusyId === 'topup-supplier' ? 'Saving...' : 'Save Supplier Config'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* 56-Package Catalog & Price Manager (Owner Only) */}
+              {statusInfo.canManageRoles && (
+                <div className="p-4 sm:p-5 rounded-xl bg-[#16171B] border border-white/[0.06] space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-display font-bold text-sm text-white">
+                      Free Fire Top-Up Packages ({filteredTopupPackages.length} / {topupPackages.length})
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={topupPkgSearch}
+                        onChange={(e) => setTopupPkgSearch(e.target.value)}
+                        placeholder="Search package..."
+                        className="px-3 py-1.5 rounded-lg bg-[#111214] border border-white/10 text-white"
+                      />
+                      <select
+                        value={topupPkgCategoryFilter}
+                        onChange={(e) => setTopupPkgCategoryFilter(e.target.value as 'all' | TopupCategoryId)}
+                        className="px-3 py-1.5 rounded-lg bg-[#111214] border border-white/10 text-white"
+                      >
+                        <option value="all">All Categories</option>
+                        {TOPUP_CATEGORIES.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Add Custom Package */}
+                  <form onSubmit={handleCreateTopupPackage} className="grid grid-cols-1 sm:grid-cols-6 gap-2 pt-1">
+                    <select
+                      value={newTopupCat}
+                      onChange={(e) => setNewTopupCat(e.target.value as TopupCategoryId)}
+                      className="px-2.5 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                    >
+                      {TOPUP_CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      required
+                      value={newTopupName}
+                      onChange={(e) => setNewTopupName(e.target.value)}
+                      placeholder="Package name"
+                      className="sm:col-span-2 px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={newTopupDiamonds}
+                      onChange={(e) => setNewTopupDiamonds(e.target.value)}
+                      placeholder="Diamonds (opt)"
+                      className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white font-mono-tabular"
+                    />
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      value={newTopupPrice}
+                      onChange={(e) => setNewTopupPrice(e.target.value)}
+                      placeholder="Price ৳"
+                      className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white font-mono-tabular"
+                    />
+                    <button
+                      type="submit"
+                      disabled={actionBusyId === 'topup-create-pkg'}
+                      className="px-3 py-2 rounded-lg bg-[#22D3EE] text-[#09121B] font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      + Add Package
+                    </button>
+                  </form>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 max-h-[420px] overflow-y-auto pr-1">
+                    {filteredTopupPackages.map((pkg) => (
+                      <div
+                        key={pkg.id}
+                        className={`p-3 rounded-xl bg-[#111214] border flex items-center justify-between gap-2 ${
+                          pkg.active ? 'border-white/[0.06]' : 'border-rose-500/25 opacity-60'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">{pkg.name}</div>
+                          <div className="text-[11px] text-zinc-400 truncate">
+                            {pkg.category.replace(/_/g, ' ')} ·{' '}
+                            <span className="font-mono-tabular font-bold text-[#22D3EE]">
+                              ৳{pkg.priceBdt}
+                            </span>
+                            {pkg.badge ? ` · ${pkg.badge}` : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTopupPkg(pkg);
+                              setEditTopupName(pkg.name);
+                              setEditTopupPrice(String(pkg.priceBdt));
+                              setEditTopupBadge(pkg.badge || '');
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#212329] border border-white/10 text-zinc-200 cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionBusyId === pkg.id}
+                            onClick={() => void handleToggleTopupPkgActive(pkg)}
+                            className="px-2.5 py-1 rounded bg-[#212329] border border-white/10 text-zinc-300 cursor-pointer"
+                          >
+                            {pkg.active ? 'Disable' : 'Enable'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Payment Verification Logs */}
+              <div className="rounded-xl bg-[#16171B] border border-white/[0.06] overflow-hidden">
+                <div className="px-4 py-3 border-b border-white/[0.06] font-bold text-white">
+                  Top-Up Verification & Delivery Logs ({topupLogs.length})
+                </div>
+                <div className="divide-y divide-white/[0.05] max-h-60 overflow-y-auto">
+                  {topupLogs.length === 0 ? (
+                    <div className="p-4 text-zinc-500">No verification events recorded yet.</div>
+                  ) : (
+                    topupLogs.map((lg) => (
+                      <div key={lg.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="font-mono-tabular text-[#22D3EE]">{lg.orderRef}</span> ·{' '}
+                          <span className="font-semibold text-white">{lg.action}</span> ·{' '}
+                          <span className="text-zinc-300">{lg.note}</span>
+                        </div>
+                        <span className="font-mono-tabular text-zinc-500 shrink-0">
+                          ৳{lg.amountBdt} · {formatTimestamp(lg.timestamp)}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Edit Topup Package Modal */}
+              {editingTopupPkg && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+                  <form
+                    onSubmit={handleSaveTopupPkgEdit}
+                    className="w-full max-w-md rounded-2xl bg-[#18191D] border border-white/10 p-5 space-y-3"
+                  >
+                    <div className="font-display font-bold text-sm text-white">
+                      Edit Package · {editingTopupPkg.id}
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      value={editTopupName}
+                      onChange={(e) => setEditTopupName(e.target.value)}
+                      placeholder="Package name"
+                      className="w-full px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                    />
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <input
+                        type="number"
+                        required
+                        min={1}
+                        value={editTopupPrice}
+                        onChange={(e) => setEditTopupPrice(e.target.value)}
+                        placeholder="Price ৳"
+                        className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white font-mono-tabular"
+                      />
+                      <input
+                        type="text"
+                        value={editTopupBadge}
+                        onChange={(e) => setEditTopupBadge(e.target.value)}
+                        placeholder="Badge (optional)"
+                        className="px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingTopupPkg(null)}
+                        className="px-3 py-1.5 text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={actionBusyId === editingTopupPkg.id}
+                        className="px-4 py-1.5 rounded-lg bg-[#6D5DF6] text-white font-semibold cursor-pointer"
+                      >
+                        Save Price
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {/* Reconcile / Manual Fulfill Modal */}
+              {topupFulfillModalOrder && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+                  <form
+                    onSubmit={handleTopupReconcileSubmit}
+                    className="w-full max-w-md rounded-2xl bg-[#18191D] border border-white/10 p-5 space-y-3"
+                  >
+                    <div className="font-display font-bold text-sm text-white">
+                      Update Order {topupFulfillModalOrder.orderRef}
+                    </div>
+                    <select
+                      value={topupFulfillStatus}
+                      onChange={(e) =>
+                        setTopupFulfillStatus(e.target.value as 'COMPLETED' | 'FAILED' | 'REFUNDED')
+                      }
+                      className="w-full px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                    >
+                      <option value="COMPLETED">COMPLETED (Delivered)</option>
+                      <option value="FAILED">FAILED (Delivery Error)</option>
+                      <option value="REFUNDED">REFUNDED</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={topupFulfillRef}
+                      onChange={(e) => setTopupFulfillRef(e.target.value)}
+                      placeholder="Supplier / Fulfillment Ref ID"
+                      className="w-full px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                    />
+                    <input
+                      type="text"
+                      value={topupFulfillVoucher}
+                      onChange={(e) => setTopupFulfillVoucher(e.target.value)}
+                      placeholder="Unipin Voucher Code / PIN (if applicable)"
+                      className="w-full px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white font-mono-tabular"
+                    />
+                    <input
+                      type="text"
+                      required={topupFulfillStatus === 'COMPLETED' && !topupFulfillRef && !topupFulfillVoucher}
+                      value={topupFulfillNote}
+                      onChange={(e) => setTopupFulfillNote(e.target.value)}
+                      placeholder="Verification / delivery note"
+                      className="w-full px-3 py-2 rounded-lg bg-[#111214] border border-white/10 text-white"
+                    />
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setTopupFulfillModalOrder(null)}
+                        className="px-3 py-1.5 text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={actionBusyId === topupFulfillModalOrder.id}
+                        className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold cursor-pointer"
+                      >
+                        Confirm Update
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Audit Logs Tab */}
         {activeTab === 'audit' && (

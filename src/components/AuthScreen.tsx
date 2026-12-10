@@ -49,6 +49,42 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+
+    if (twoFactorChallenge) {
+      if (totpCode.trim().length < 4) {
+        setError('Please enter your 6-digit authenticator code or backup code.');
+        return;
+      }
+    } else if (mode === 'login') {
+      if (!identifier.trim()) {
+        setError('Please enter your email or username.');
+        return;
+      }
+      if (identifier.includes('@') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier.trim())) {
+        setError('Please enter a valid email address.');
+        return;
+      }
+      if (password.length < 6) {
+        setError('Password must be at least 6 characters.');
+        return;
+      }
+    } else {
+      const cleanUser = username.trim();
+      const cleanEmail = email.trim();
+      if (cleanUser.length < 2 || cleanUser.length > 24 || !/^[A-Za-z0-9_.\- ]+$/.test(cleanUser)) {
+        setError('Username must be 2–24 characters using letters, numbers, spaces, dots, hyphens, or underscores.');
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setError('Please enter a valid email address.');
+        return;
+      }
+      if (password.length < 6) {
+        setError('Password must be at least 6 characters long.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       if (twoFactorChallenge) {
@@ -72,11 +108,11 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           } catch (fbErr) {
             // Fall back to server credential check in case account was created directly on backend
             try {
-              const res = await api.login({ identifier, password });
+              const res = await api.login({ identifier: identifier.trim(), password });
               if (res.requiresTwoFactor && res.challengeToken) {
                 setTwoFactorChallenge({
                   challengeToken: res.challengeToken,
-                  username: res.username || identifier,
+                  username: res.username || identifier.trim(),
                 });
                 return;
               }
@@ -90,11 +126,11 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             }
           }
         }
-        const res = await api.login({ identifier, password });
+        const res = await api.login({ identifier: identifier.trim(), password });
         if (res.requiresTwoFactor && res.challengeToken) {
           setTwoFactorChallenge({
             challengeToken: res.challengeToken,
-            username: res.username || identifier,
+            username: res.username || identifier.trim(),
           });
           return;
         }
@@ -115,8 +151,8 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           return;
         }
         const res = await api.register({
-          username,
-          email,
+          username: username.trim(),
+          email: email.trim(),
           password,
           avatarUrl: selectedAvatar,
         });

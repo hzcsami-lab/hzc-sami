@@ -9,9 +9,11 @@ import {
   Compass,
   Crown,
   Flag,
+  Gem,
   GraduationCap,
   Hash,
   History,
+  Home,
   KeyRound,
   LifeBuoy,
   Loader2,
@@ -43,12 +45,14 @@ import { CallOverlay, type ActiveCallSession } from './components/CallOverlay';
 import { ChannelModal } from './components/ChannelModal';
 import { ChatViewport, type ForwardDestination } from './components/ChatViewport';
 import { CommunityHub } from './components/CommunityHub';
+import { DecorationBadgeChip } from './components/DecorationRenderer';
 import { DiscoverServersView } from './components/DiscoverServersView';
 import { DownloadAppView } from './components/DownloadAppView';
 import { EduAiView } from './components/EduAiView';
 import { EmergencyAlertBanner } from './components/EmergencyAlertBanner';
 import { FriendsView } from './components/FriendsView';
 import { GroupDmModal } from './components/GroupDmModal';
+import { HomeView } from './components/HomeView';
 import { NexoraAiDrawer } from './components/NexoraAiDrawer';
 import { OwnerDashboard } from './components/OwnerDashboard';
 import { PremiumStore } from './components/PremiumStore';
@@ -57,6 +61,7 @@ import { ServerModal } from './components/ServerModal';
 import { ServerStudioModal } from './components/ServerStudioModal';
 import { StoryViewerModal } from './components/StoryViewerModal';
 import { SupportCenter } from './components/SupportCenter';
+import { TopupView } from './components/TopupView';
 import { UserPopover } from './components/UserPopover';
 import { WalletView } from './components/WalletView';
 import {
@@ -72,6 +77,7 @@ import {
   logoutFirebaseIfActive,
   waitForRestoredFirebaseToken,
 } from './lib/firebaseAuth';
+import { getAllBuiltInDecorations } from './shared/decorationCatalog';
 import type {
   ApkReleaseRecord,
   BookmarkRecord,
@@ -94,7 +100,9 @@ import type {
   ServerRecord,
   ServerRoleRecord,
   ServerVisibility,
+  StoreProductRecord,
   StoreSku,
+  WorkspaceSpace,
   WsServerEvent,
 } from './types';
 
@@ -105,17 +113,53 @@ interface ToastAlert {
   onClick?: () => void;
 }
 
-type WorkspaceSpace =
-  | 'home'
-  | 'discover'
-  | 'edu_ai'
-  | 'download'
-  | 'hub'
-  | 'store'
-  | 'wallet'
-  | 'support'
-  | 'owner'
-  | string;
+const NAV_STORAGE_KEY = 'nexora_nav_v1';
+
+interface SavedNavState {
+  userId: string;
+  activeSpace: WorkspaceSpace;
+  activeHomeTarget: 'overview' | 'friends' | string;
+  activeChannelByServer: Record<string, string>;
+}
+
+function readSavedNavState(userId: string): SavedNavState | null {
+  try {
+    const raw = window.localStorage.getItem(NAV_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedNavState>;
+    if (!parsed || parsed.userId !== userId) return null;
+    return {
+      userId,
+      activeSpace: typeof parsed.activeSpace === 'string' && parsed.activeSpace ? parsed.activeSpace : 'home',
+      activeHomeTarget:
+        typeof parsed.activeHomeTarget === 'string' && parsed.activeHomeTarget
+          ? parsed.activeHomeTarget
+          : 'overview',
+      activeChannelByServer:
+        parsed.activeChannelByServer && typeof parsed.activeChannelByServer === 'object'
+          ? parsed.activeChannelByServer
+          : {},
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedNavState(state: SavedNavState): void {
+  try {
+    window.localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearSavedNavState(): void {
+  try {
+    window.localStorage.removeItem(NAV_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function playNotificationChime(): void {
   try {
@@ -181,11 +225,14 @@ export default function App() {
 
   // Navigation State
   const [activeSpace, setActiveSpace] = useState<WorkspaceSpace>('home');
-  const [activeHomeTarget, setActiveHomeTarget] = useState<'friends' | string>('friends');
+  const [activeHomeTarget, setActiveHomeTarget] = useState<'overview' | 'friends' | string>('overview');
   const [activeChannelByServer, setActiveChannelByServer] = useState<Record<string, string>>({});
+  const [storeProducts, setStoreProducts] = useState<StoreProductRecord[]>(() =>
+    getAllBuiltInDecorations()
+  );
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [storeHighlightSku, setStoreHighlightSku] = useState<StoreSku | null>(null);
-  const [ownerInitialTab, setOwnerInitialTab] = useState<'servers' | 'apk' | undefined>(undefined);
+  const [ownerInitialTab, setOwnerInitialTab] = useState<'servers' | 'apk' | 'topup' | undefined>(undefined);
   const [hasUnsavedChatDraft, setHasUnsavedChatDraft] = useState(false);
   const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
   const [pendingCheckoutSessionId, setPendingCheckoutSessionId] = useState<string | null>(() => {
@@ -261,12 +308,31 @@ export default function App() {
   const blockedIdsRef = useRef<string[]>(blockedUserIds);
   const activeCallRef = useRef<ActiveCallSession | null>(activeCall);
   const hasUnsavedDraftRef = useRef(false);
+  const navHydratedForUserRef = useRef<string | null>(null);
 
   currentUserRef.current = currentUser;
   notifPrefsRef.current = notificationPrefs;
   blockedIdsRef.current = blockedUserIds;
   activeCallRef.current = activeCall;
   hasUnsavedDraftRef.current = hasUnsavedChatDraft;
+
+  const catalogMap = useMemo(() => {
+    const map = new Map<string, StoreProductRecord>();
+    for (const item of getAllBuiltInDecorations()) map.set(item.id, item);
+    for (const item of storeProducts) map.set(item.id, item);
+    return map;
+  }, [storeProducts]);
+
+  const refreshStoreCatalog = useCallback(async () => {
+    try {
+      const overview = await api.getStoreCatalog();
+      if (overview?.products?.length) {
+        setStoreProducts(overview.products);
+      }
+    } catch {
+      // Built-in catalog remains active as fallback
+    }
+  }, []);
 
   const sendWs = useCallback((payload: Record<string, unknown>) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -310,7 +376,7 @@ export default function App() {
   );
 
   const nonChatSpaces = useMemo(
-    () => new Set(['home', 'discover', 'edu_ai', 'download', 'hub', 'store', 'wallet', 'support', 'owner']),
+    () => new Set(['home', 'discover', 'edu_ai', 'download', 'hub', 'store', 'topup', 'wallet', 'support', 'owner']),
     []
   );
 
@@ -346,12 +412,16 @@ export default function App() {
   }, [activeServer, activeServerChannels, activeChannelByServer]);
 
   const activeDmThread = useMemo(() => {
-    if (activeSpace !== 'home' || activeHomeTarget === 'friends') return undefined;
+    if (activeSpace !== 'home' || activeHomeTarget === 'overview' || activeHomeTarget === 'friends') {
+      return undefined;
+    }
     return dmThreads.find((d) => d.id === activeHomeTarget);
   }, [activeSpace, activeHomeTarget, dmThreads]);
 
   const activeGroupDm = useMemo(() => {
-    if (activeSpace !== 'home' || activeHomeTarget === 'friends') return undefined;
+    if (activeSpace !== 'home' || activeHomeTarget === 'overview' || activeHomeTarget === 'friends') {
+      return undefined;
+    }
     return groupDms.find((g) => g.id === activeHomeTarget);
   }, [activeSpace, activeHomeTarget, groupDms]);
 
@@ -602,10 +672,32 @@ export default function App() {
 
       if (pendingCheckoutSessionId) {
         setActiveSpace('store');
-      } else {
-        setActiveSpace((curr) =>
-          curr === 'home' && data.servers.length > 0 ? data.servers[0].id : curr
-        );
+      } else if (navHydratedForUserRef.current !== data.user.id) {
+        const saved = readSavedNavState(data.user.id);
+        if (saved) {
+          const validServerIds = new Set(data.servers.map((s) => s.id));
+          const nextSpace =
+            nonChatSpaces.has(saved.activeSpace) || validServerIds.has(saved.activeSpace)
+              ? saved.activeSpace
+              : 'home';
+          const validDmIds = new Set([
+            ...data.dmThreads.map((t) => t.id),
+            ...(data.groupDms || []).map((g) => g.id),
+          ]);
+          const nextHomeTarget =
+            saved.activeHomeTarget === 'overview' ||
+            saved.activeHomeTarget === 'friends' ||
+            validDmIds.has(saved.activeHomeTarget)
+              ? saved.activeHomeTarget
+              : 'overview';
+          setActiveSpace(nextSpace);
+          setActiveHomeTarget(nextHomeTarget);
+          setActiveChannelByServer(saved.activeChannelByServer || {});
+        } else {
+          setActiveSpace('home');
+          setActiveHomeTarget('overview');
+        }
+        navHydratedForUserRef.current = data.user.id;
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -621,11 +713,28 @@ export default function App() {
     } finally {
       setBooting(false);
     }
-  }, [pendingCheckoutSessionId]);
+  }, [pendingCheckoutSessionId, nonChatSpaces]);
 
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (currentUser?.id && navHydratedForUserRef.current === currentUser.id) {
+      writeSavedNavState({
+        userId: currentUser.id,
+        activeSpace,
+        activeHomeTarget,
+        activeChannelByServer,
+      });
+    }
+  }, [currentUser?.id, activeSpace, activeHomeTarget, activeChannelByServer]);
+
+  useEffect(() => {
+    if (currentUser?.id) {
+      void refreshStoreCatalog();
+    }
+  }, [currentUser?.id, refreshStoreCatalog]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1028,7 +1137,7 @@ export default function App() {
         }
         case 'group_dm:removed': {
           setGroupDms((prev) => prev.filter((g) => g.id !== event.groupId));
-          setActiveHomeTarget((curr) => (curr === event.groupId ? 'friends' : curr));
+          setActiveHomeTarget((curr) => (curr === event.groupId ? 'overview' : curr));
           break;
         }
         case 'voice:occupancy': {
@@ -1197,8 +1306,10 @@ export default function App() {
     setUnreadCounts({});
     setVoiceOccupancy({});
     setHasUnsavedChatDraft(false);
+    clearSavedNavState();
+    navHydratedForUserRef.current = null;
     setActiveSpace('home');
-    setActiveHomeTarget('friends');
+    setActiveHomeTarget('overview');
     setProfileModalOpen(false);
   }
 
@@ -1445,6 +1556,10 @@ export default function App() {
       <AuthScreen
         onAuthenticated={(user) => {
           currentUserRef.current = user;
+          clearSavedNavState();
+          navHydratedForUserRef.current = user.id;
+          setActiveSpace('home');
+          setActiveHomeTarget('overview');
           setCurrentUser(user);
           setBootError(null);
           void loadWorkspace();
@@ -1590,7 +1705,15 @@ export default function App() {
               if (!member) return null;
               return (
                 <div key={uid} className="flex items-center gap-2 py-0.5 text-xs text-zinc-300">
-                  <Avatar src={member.avatarUrl} username={member.username} size="xs" />
+                  <Avatar
+                    src={member.avatarUrl}
+                    username={member.username}
+                    size="xs"
+                    decoration={member.avatarDecoration}
+                    frameId={member.equippedItems?.avatarFrameId}
+                    animatedDecorationId={member.equippedItems?.animatedDecorationId}
+                    catalogMap={catalogMap}
+                  />
                   <span className="truncate">{member.username}</span>
                 </div>
               );
@@ -1616,11 +1739,14 @@ export default function App() {
           )}
           <button
             type="button"
-            onClick={() => {
-              setActiveSpace('home');
-              setMobileNavOpen(false);
-            }}
-            title="Home & Direct Messages"
+            onClick={() =>
+              safeNavigate(() => {
+                setActiveSpace('home');
+                setActiveHomeTarget('overview');
+                setMobileNavOpen(false);
+              })
+            }
+            title="NEXORA Home & Direct Messages"
             className={`w-12 h-12 rounded-2xl overflow-hidden transition-all flex items-center justify-center border cursor-pointer ${
               activeSpace === 'home'
                 ? 'rounded-xl ring-2 ring-[#6D5DF6] border-transparent'
@@ -1775,6 +1901,25 @@ export default function App() {
             }`}
           >
             <Sparkles className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              safeNavigate(() => {
+                setActiveSpace('topup');
+                setMobileNavOpen(false);
+              })
+            }
+            title="NEXORA TOPUP (Free Fire)"
+            aria-label="NEXORA TOPUP"
+            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+              activeSpace === 'topup'
+                ? 'rounded-xl bg-gradient-to-br from-[#06B6D4] to-[#6D5DF6] border-transparent text-white'
+                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-[#22D3EE] hover:text-white hover:border-[#22D3EE]/50'
+            }`}
+          >
+            <Gem className="w-4 h-4" />
           </button>
 
           <button
@@ -1986,6 +2131,26 @@ export default function App() {
                   type="button"
                   onClick={() =>
                     safeNavigate(() => {
+                      setActiveHomeTarget('overview');
+                      setMobileNavOpen(false);
+                    })
+                  }
+                  className={`w-full px-3 py-2 rounded-xl text-sm font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                    activeHomeTarget === 'overview'
+                      ? 'bg-[#262830] text-white'
+                      : 'text-zinc-300 hover:bg-white/[0.04] hover:text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Home className="w-4 h-4 text-[#22D3EE]" />
+                    <span>Home</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    safeNavigate(() => {
                       setActiveHomeTarget('friends');
                       setMobileNavOpen(false);
                     })
@@ -2118,6 +2283,9 @@ export default function App() {
                               status={peer.effectiveStatus}
                               showStatus
                               decoration={peer.avatarDecoration}
+                              frameId={peer.equippedItems?.avatarFrameId}
+                              animatedDecorationId={peer.equippedItems?.animatedDecorationId}
+                              catalogMap={catalogMap}
                               hasStory={stories.some((s) => s.userId === peer.id)}
                               hasUnviewedStory={stories.some((s) => s.userId === peer.id && !s.hasViewed)}
                               onStoryClick={() =>
@@ -2127,6 +2295,9 @@ export default function App() {
                             <NameText
                               username={peer.username}
                               effect={peer.nameEffect}
+                              nameColorId={peer.equippedItems?.nameColorId}
+                              usernameEffectId={peer.equippedItems?.usernameEffectId}
+                              catalogMap={catalogMap}
                               className="text-sm truncate"
                             />
                           </div>
@@ -2377,13 +2548,28 @@ export default function App() {
                   status={currentUser.statusPreference}
                   showStatus
                   decoration={currentUser.avatarDecoration}
+                  frameId={currentUser.equippedItems?.avatarFrameId}
+                  animatedDecorationId={currentUser.equippedItems?.animatedDecorationId}
+                  catalogMap={catalogMap}
                 />
                 <div className="min-w-0">
-                  <NameText
-                    username={currentUser.username}
-                    effect={currentUser.nameEffect}
-                    className="text-xs font-semibold truncate block"
-                  />
+                  <div className="flex items-center gap-1 min-w-0">
+                    <NameText
+                      username={currentUser.username}
+                      effect={currentUser.nameEffect}
+                      nameColorId={currentUser.equippedItems?.nameColorId}
+                      usernameEffectId={currentUser.equippedItems?.usernameEffectId}
+                      catalogMap={catalogMap}
+                      className="text-xs font-semibold truncate block"
+                    />
+                    {currentUser.equippedItems?.badgeIds?.[0] && (
+                      <DecorationBadgeChip
+                        badgeId={currentUser.equippedItems.badgeIds[0]}
+                        catalogMap={catalogMap}
+                        size="xs"
+                      />
+                    )}
+                  </div>
                   <div className="text-[11px] text-zinc-400 truncate">
                     {currentUser.customStatusText
                       ? `${currentUser.customStatusEmoji || ''} ${currentUser.customStatusText}`.trim()
@@ -2438,6 +2624,9 @@ export default function App() {
                   status={member.effectiveStatus}
                   showStatus
                   decoration={member.avatarDecoration}
+                  frameId={member.equippedItems?.avatarFrameId}
+                  animatedDecorationId={member.equippedItems?.animatedDecorationId}
+                  catalogMap={catalogMap}
                   hasStory={stories.some((s) => s.userId === member.id)}
                   hasUnviewedStory={stories.some((s) => s.userId === member.id && !s.hasViewed)}
                 />
@@ -2446,10 +2635,20 @@ export default function App() {
                     <NameText
                       username={member.username}
                       effect={member.nameEffect}
+                      nameColorId={member.equippedItems?.nameColorId}
+                      usernameEffectId={member.equippedItems?.usernameEffectId}
+                      catalogMap={catalogMap}
                       className="text-sm font-medium truncate"
                     />
                     {activeServer.ownerId === member.id && (
                       <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    )}
+                    {member.equippedItems?.badgeIds?.[0] && (
+                      <DecorationBadgeChip
+                        badgeId={member.equippedItems.badgeIds[0]}
+                        catalogMap={catalogMap}
+                        size="xs"
+                      />
                     )}
                     <RankBadges rankIds={member.rankIds} ranks={ranks} maxCount={1} />
                   </div>
@@ -2485,11 +2684,17 @@ export default function App() {
                   status="offline"
                   showStatus
                   decoration={member.avatarDecoration}
+                  frameId={member.equippedItems?.avatarFrameId}
+                  animatedDecorationId={member.equippedItems?.animatedDecorationId}
+                  catalogMap={catalogMap}
                 />
                 <div className="min-w-0 flex-1 flex items-center gap-1.5">
                   <NameText
                     username={member.username}
                     effect={member.nameEffect}
+                    nameColorId={member.equippedItems?.nameColorId}
+                    usernameEffectId={member.equippedItems?.usernameEffectId}
+                    catalogMap={catalogMap}
                     className="text-sm truncate"
                   />
                   {activeServer.ownerId === member.id && (
@@ -2560,6 +2765,7 @@ export default function App() {
           onEmergencyChanged={() => {
             void api.getEmergencyAlerts().then((res) => setEmergencyAlerts(res.alerts)).catch(() => {});
           }}
+          onCatalogChanged={() => void refreshStoreCatalog()}
           initialTab={ownerInitialTab}
         />
       ) : activeSpace === 'discover' ? (
@@ -2598,9 +2804,15 @@ export default function App() {
             window.history.replaceState({}, '', window.location.pathname);
           }}
           onUserUpdated={(u) => setCurrentUser(u)}
+          onCatalogChanged={() => void refreshStoreCatalog()}
           onOpenCustomize={() => setProfileModalOpen(true)}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           onOpenWallet={() => setActiveSpace('wallet')}
+        />
+      ) : activeSpace === 'topup' ? (
+        <TopupView
+          currentUser={currentUser}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
         />
       ) : activeSpace === 'wallet' ? (
         <WalletView
@@ -2613,6 +2825,53 @@ export default function App() {
           currentUser={currentUser}
           onOpenMobileNav={() => setMobileNavOpen(true)}
         />
+      ) : activeSpace === 'home' && activeHomeTarget === 'overview' ? (
+        <HomeView
+          currentUser={currentUser}
+          usersMap={usersMap}
+          friendships={friendships}
+          dmThreads={dmThreads}
+          groupDms={groupDms}
+          servers={servers}
+          ranks={ranks}
+          unreadCounts={unreadCounts}
+          catalogMap={catalogMap}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onNavigateSpace={(sp) => safeNavigate(() => setActiveSpace(sp))}
+          onOpenFriendsPage={() =>
+            safeNavigate(() => {
+              setActiveSpace('home');
+              setActiveHomeTarget('friends');
+            })
+          }
+          onOpenDm={(threadId) => handleSelectDm(threadId)}
+          onOpenServer={(serverId) => handleSelectServer(serverId)}
+          onOpenServerModal={() => setServerModal({ mode: 'create_or_join' })}
+          onOpenProfileModal={() => setProfileModalOpen(true)}
+          onSelectUser={(u) => setInspectedUser(u)}
+          onFriendshipAdded={(fr, targetUser, dmThread) => {
+            setUsers((prev) =>
+              prev.some((u) => u.id === targetUser.id) ? prev : [...prev, targetUser]
+            );
+            setFriendships((prev) =>
+              prev.some((f) => f.id === fr.id) ? prev : [...prev, fr]
+            );
+            if (dmThread) {
+              setDmThreads((prev) =>
+                prev.some((t) => t.id === dmThread.id) ? prev : [...prev, dmThread]
+              );
+            }
+          }}
+          onFriendshipAccepted={(fr, dmThread) => {
+            setFriendships((prev) => prev.map((f) => (f.id === fr.id ? fr : f)));
+            setDmThreads((prev) =>
+              prev.some((t) => t.id === dmThread.id) ? prev : [...prev, dmThread]
+            );
+          }}
+          onFriendshipRemoved={(friendshipId) => {
+            setFriendships((prev) => prev.filter((f) => f.id !== friendshipId));
+          }}
+        />
       ) : activeSpace === 'home' && activeHomeTarget === 'friends' ? (
         <FriendsView
           currentUser={currentUser}
@@ -2621,6 +2880,7 @@ export default function App() {
           blockedUserIds={blockedUserIds}
           servers={servers}
           ranks={ranks}
+          catalogMap={catalogMap}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           onStartCall={(targetUser, mediaMode) => {
             void api.openDm(targetUser.id).then((res) => {
@@ -2759,6 +3019,7 @@ export default function App() {
           stories={stories}
           customEmojis={customEmojis}
           customStickers={customStickers}
+          catalogMap={catalogMap}
           onOpenStory={(uid) =>
             setStoryModalState({ open: true, initialUserId: uid, startWithCreate: false })
           }
@@ -2814,15 +3075,18 @@ export default function App() {
       >
         <button
           type="button"
-          onClick={() => {
-            setActiveSpace('home');
-            setMobileMoreOpen(false);
-          }}
+          onClick={() =>
+            safeNavigate(() => {
+              setActiveSpace('home');
+              setActiveHomeTarget('overview');
+              setMobileMoreOpen(false);
+            })
+          }
           className={`min-w-[48px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
             activeSpace === 'home' ? 'text-[#8E82FF]' : 'text-zinc-400'
           }`}
         >
-          <Users className="w-4 h-4" />
+          <Home className="w-4 h-4" />
           <span>Home</span>
         </button>
 
@@ -2922,6 +3186,17 @@ export default function App() {
             >
               <Smartphone className="w-4 h-4 text-[#22D3EE]" />
               <span>Android APK</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                safeNavigate(() => setActiveSpace('topup'));
+              }}
+              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+            >
+              <Gem className="w-4 h-4 text-[#22D3EE]" />
+              <span>NEXORA TOPUP</span>
             </button>
             <button
               type="button"
@@ -3318,6 +3593,9 @@ export default function App() {
                         }
                       }
                       if (al.linkSpace) {
+                        if (al.linkSpace === 'owner' && al.linkTargetId === 'topup') {
+                          setOwnerInitialTab('topup');
+                        }
                         safeNavigate(() => setActiveSpace(al.linkSpace!));
                       }
                       setNotificationsOpen(false);
@@ -3474,7 +3752,7 @@ export default function App() {
           }}
           onLeft={(groupId) => {
             setGroupDms((prev) => prev.filter((g) => g.id !== groupId));
-            setActiveHomeTarget('friends');
+            setActiveHomeTarget('overview');
           }}
         />
       )}
@@ -3483,6 +3761,7 @@ export default function App() {
       {profileModalOpen && (
         <ProfileSettingsModal
           user={currentUser}
+          catalogMap={catalogMap}
           soundEnabled={notificationPrefs.soundEnabled}
           browserPushEnabled={Boolean(notificationPrefs.browserPushEnabled)}
           privacySettings={privacySettings}
@@ -3516,6 +3795,7 @@ export default function App() {
           isBlocked={blockedUserIds.includes(inspectedUser.id)}
           ranks={ranks}
           stories={stories}
+          catalogMap={catalogMap}
           onOpenStory={(uid) => {
             setInspectedUser(null);
             setStoryModalState({ open: true, initialUserId: uid, startWithCreate: false });

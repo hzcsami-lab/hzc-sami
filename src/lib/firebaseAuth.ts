@@ -77,6 +77,16 @@ function mapFirebaseError(err: unknown): Error {
       return new Error('Too many login attempts. Please try again shortly.');
     case 'auth/popup-closed-by-user':
       return new Error('Google sign-in popup was closed before completion.');
+    case 'auth/popup-blocked':
+      return new Error('Sign-in popup was blocked by your browser. Please allow popups and retry.');
+    case 'auth/cancelled-popup-request':
+      return new Error('Sign-in request was cancelled. Please try again.');
+    case 'auth/account-exists-with-different-credential':
+      return new Error('An account already exists with this email using a different sign-in method.');
+    case 'auth/network-request-failed':
+      return new Error('Network error contacting Firebase Authentication. Check your connection.');
+    case 'auth/user-disabled':
+      return new Error('This account has been disabled.');
     case 'auth/operation-not-allowed':
       return new Error('This sign-in provider is not enabled in Firebase Authentication.');
     default:

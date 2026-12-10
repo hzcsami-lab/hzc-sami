@@ -45,16 +45,24 @@ import type {
   ProfileThemeId,
   PublicUser,
   SocialLinks,
+  StoreProductRecord,
   StoreSku,
   UserSessionRecord,
 } from '../types';
 import { Avatar, NameText, STATUS_COLORS, STATUS_LABELS } from './Avatar';
+import {
+  DecorationBadgeChip,
+  ProfileBackgroundLayer,
+  ProfileBannerLayer,
+  ProfileEffectOverlay,
+} from './DecorationRenderer';
 
 interface ProfileSettingsModalProps {
   user: PublicUser;
   soundEnabled: boolean;
   browserPushEnabled?: boolean;
   privacySettings?: PrivacySettings;
+  catalogMap?: Map<string, StoreProductRecord>;
   onToggleSound: (enabled: boolean) => void;
   onToggleBrowserPush?: (enabled: boolean) => void;
   onPrivacyUpdated?: (settings: PrivacySettings, user: PublicUser) => void;
@@ -83,6 +91,7 @@ export function ProfileSettingsModal({
   soundEnabled,
   browserPushEnabled = false,
   privacySettings,
+  catalogMap,
   onToggleSound,
   onToggleBrowserPush,
   onPrivacyUpdated,
@@ -433,22 +442,23 @@ export function ProfileSettingsModal({
 
             {/* Live Card Preview */}
             <div className={`rounded-2xl border overflow-hidden shadow-lg relative ${previewTheme.cardClass}`}>
-              {profileBgUrl && (
-                <img
-                  src={profileBgUrl}
-                  alt=""
-                  className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
+              <ProfileBackgroundLayer
+                profileBackgroundId={user.equippedItems?.profileBackgroundId}
+                profileBgUrl={profileBgUrl}
+                catalogMap={catalogMap}
+              />
+              <ProfileEffectOverlay
+                profileEffectId={user.equippedItems?.profileEffectId}
+                seasonalItemId={user.equippedItems?.seasonalItemId}
+                catalogMap={catalogMap}
+              />
+              <div className="h-24 relative overflow-hidden">
+                <ProfileBannerLayer
+                  bannerItemId={user.equippedItems?.bannerItemId}
+                  customBannerUrl={bannerUrl}
+                  fallbackGradientClass={previewTheme.bannerFallback}
+                  catalogMap={catalogMap}
                 />
-              )}
-              <div className={`h-24 bg-gradient-to-r ${previewTheme.bannerFallback} relative`}>
-                {bannerUrl && (
-                  <img
-                    src={bannerUrl}
-                    alt="Profile banner preview"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                )}
               </div>
               <div className="px-5 pb-4 -mt-8 flex flex-wrap items-end justify-between gap-3 relative z-10">
                 <div className="flex items-end gap-3.5 min-w-0">
@@ -459,18 +469,27 @@ export function ProfileSettingsModal({
                     status={statusPreference}
                     showStatus
                     decoration={avatarDecoration}
+                    frameId={user.equippedItems?.avatarFrameId}
+                    animatedDecorationId={user.equippedItems?.animatedDecorationId}
+                    catalogMap={catalogMap}
                     className="ring-4 ring-[#16171B] rounded-full"
                   />
                   <div className="pb-0.5 min-w-0">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <NameText
                         username={username || user.username}
                         effect={nameEffect}
+                        nameColorId={user.equippedItems?.nameColorId}
+                        usernameEffectId={user.equippedItems?.usernameEffectId}
+                        catalogMap={catalogMap}
                         className="font-display font-bold text-base truncate"
                       />
                       {user.isVerifiedOwner && (
                         <ShieldCheck className="w-4 h-4 text-[#8E82FF] shrink-0" />
                       )}
+                      {(user.equippedItems?.badgeIds || []).map((bid) => (
+                        <DecorationBadgeChip key={bid} badgeId={bid} catalogMap={catalogMap} size="xs" />
+                      ))}
                     </div>
                     <div className={`text-xs truncate ${previewTheme.accentClass}`}>
                       {customStatusEmoji ? `${customStatusEmoji} ` : ''}
@@ -706,6 +725,85 @@ export function ProfileSettingsModal({
                     </option>
                   ))}
                 </select>
+              </div>
+            </div>
+
+            {/* Active Store Decorations Summary */}
+            <div className="p-4 rounded-2xl bg-[#111214] border border-white/[0.06] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#22D3EE]" /> Equipped Store Decorations
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenStore();
+                  }}
+                  className="text-[11px] text-[#22D3EE] hover:underline cursor-pointer"
+                >
+                  Open Decoration Inventory
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                {(
+                  [
+                    { slot: 'avatarFrameId', label: 'Frame', val: user.equippedItems?.avatarFrameId },
+                    { slot: 'animatedDecorationId', label: 'Animated Frame', val: user.equippedItems?.animatedDecorationId },
+                    { slot: 'bannerItemId', label: 'Banner', val: user.equippedItems?.bannerItemId },
+                    { slot: 'profileEffectId', label: 'Profile Effect', val: user.equippedItems?.profileEffectId },
+                    { slot: 'usernameEffectId', label: 'Name Effect', val: user.equippedItems?.usernameEffectId },
+                    { slot: 'nameColorId', label: 'Name Color', val: user.equippedItems?.nameColorId },
+                    { slot: 'profileBackgroundId', label: 'Card Background', val: user.equippedItems?.profileBackgroundId },
+                    { slot: 'chatThemeId', label: 'Chat Theme', val: user.equippedItems?.chatThemeId },
+                    { slot: 'seasonalItemId', label: 'Seasonal', val: user.equippedItems?.seasonalItemId },
+                  ] as const
+                )
+                  .filter((entry) => Boolean(entry.val))
+                  .map((entry) => {
+                    const resolved = catalogMap?.get(entry.val!);
+                    return (
+                      <div
+                        key={entry.slot}
+                        className="px-3 py-2 rounded-xl bg-[#18191D] border border-white/[0.06] flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[10px] text-zinc-500">{entry.label}</div>
+                          <div className="text-zinc-200 font-medium truncate">
+                            {resolved?.title || entry.val}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const res = await api.unequipStoreItem({ slot: entry.slot });
+                              onUpdated(res.user);
+                            } catch {
+                              // handled cleanly
+                            }
+                          }}
+                          className="text-[11px] text-zinc-400 hover:text-rose-300 shrink-0 cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    );
+                  })}
+                {!user.equippedItems?.avatarFrameId &&
+                  !user.equippedItems?.animatedDecorationId &&
+                  !user.equippedItems?.bannerItemId &&
+                  !user.equippedItems?.profileEffectId &&
+                  !user.equippedItems?.usernameEffectId &&
+                  !user.equippedItems?.nameColorId &&
+                  !user.equippedItems?.profileBackgroundId &&
+                  !user.equippedItems?.chatThemeId &&
+                  !user.equippedItems?.seasonalItemId &&
+                  !(user.equippedItems?.badgeIds?.length) && (
+                    <div className="sm:col-span-2 text-[11px] text-zinc-500">
+                      No store decorations equipped yet. Visit the Premium Store to equip frames, banners, name colors, and themes.
+                    </div>
+                  )}
               </div>
             </div>
 

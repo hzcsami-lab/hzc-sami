@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { DmThreadRecord, FriendshipRecord, PublicUser, RankDefinition, ServerRecord } from '../types';
+import type { DmThreadRecord, FriendshipRecord, PublicUser, RankDefinition, ServerRecord, StoreProductRecord } from '../types';
 import { Avatar, NameText, RankBadges, STATUS_LABELS } from './Avatar';
 
 interface FriendsViewProps {
@@ -25,6 +25,7 @@ interface FriendsViewProps {
   blockedUserIds?: string[];
   servers?: ServerRecord[];
   ranks?: RankDefinition[];
+  catalogMap?: Map<string, StoreProductRecord>;
   onOpenDm: (thread: DmThreadRecord, targetUser: PublicUser) => void;
   onStartCall?: (user: PublicUser, mediaMode: 'audio' | 'video') => void;
   onBlockChanged?: (blockedIds: string[]) => void;
@@ -41,6 +42,7 @@ export function FriendsView({
   blockedUserIds = [],
   servers = [],
   ranks = [],
+  catalogMap,
   onOpenDm,
   onStartCall,
   onBlockChanged,
@@ -298,9 +300,24 @@ export function FriendsView({
                 {blockedUsers.map((bu) => (
                   <div key={bu.id} className="py-3 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <Avatar src={bu.avatarUrl} username={bu.username} size="md" />
+                      <Avatar
+                        src={bu.avatarUrl}
+                        username={bu.username}
+                        size="md"
+                        decoration={bu.avatarDecoration}
+                        frameId={bu.equippedItems?.avatarFrameId}
+                        animatedDecorationId={bu.equippedItems?.animatedDecorationId}
+                        catalogMap={catalogMap}
+                      />
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold text-white truncate">{bu.username}</div>
+                        <NameText
+                          username={bu.username}
+                          effect={bu.nameEffect}
+                          nameColorId={bu.equippedItems?.nameColorId}
+                          usernameEffectId={bu.equippedItems?.usernameEffectId}
+                          catalogMap={catalogMap}
+                          className="text-sm font-semibold truncate block"
+                        />
                         <div className="text-xs text-zinc-500 font-mono">{bu.nexoraId}</div>
                       </div>
                     </div>
@@ -347,10 +364,20 @@ export function FriendsView({
                           status={other.effectiveStatus}
                           showStatus
                           decoration={other.avatarDecoration}
+                          frameId={other.equippedItems?.avatarFrameId}
+                          animatedDecorationId={other.equippedItems?.animatedDecorationId}
+                          catalogMap={catalogMap}
                         />
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold text-white truncate">{other.username}</span>
+                            <NameText
+                              username={other.username}
+                              effect={other.nameEffect}
+                              nameColorId={other.equippedItems?.nameColorId}
+                              usernameEffectId={other.equippedItems?.usernameEffectId}
+                              catalogMap={catalogMap}
+                              className="text-sm font-semibold truncate"
+                            />
                             <span className="text-[11px] font-mono text-zinc-500">{other.nexoraId}</span>
                           </div>
                           <div className="text-xs text-zinc-400">
@@ -441,10 +468,20 @@ export function FriendsView({
                           status={user.effectiveStatus}
                           showStatus
                           decoration={user.avatarDecoration}
+                          frameId={user.equippedItems?.avatarFrameId}
+                          animatedDecorationId={user.equippedItems?.animatedDecorationId}
+                          catalogMap={catalogMap}
                         />
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <NameText username={user.username} effect={user.nameEffect} className="text-sm font-semibold truncate" />
+                            <NameText
+                              username={user.username}
+                              effect={user.nameEffect}
+                              nameColorId={user.equippedItems?.nameColorId}
+                              usernameEffectId={user.equippedItems?.usernameEffectId}
+                              catalogMap={catalogMap}
+                              className="text-sm font-semibold truncate"
+                            />
                             <RankBadges rankIds={user.rankIds} ranks={ranks} maxCount={2} />
                           </div>
                           <div className="text-xs text-zinc-400 truncate">

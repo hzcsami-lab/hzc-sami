@@ -64,8 +64,10 @@ import type {
   RankDefinition,
   ScheduledMessageRecord,
   ServerRecord,
+  StoreProductRecord,
 } from '../types';
 import { Avatar, NameText, RankBadges, STATUS_LABELS } from './Avatar';
+import { DecorationBadgeChip, resolveChatThemeSurface } from './DecorationRenderer';
 
 const EMOJI_PALETTE = [
   '👍',
@@ -130,6 +132,7 @@ interface ChatViewportProps {
   stories?: PublicProfileStory[];
   customEmojis?: CustomEmojiRecord[];
   customStickers?: CustomStickerRecord[];
+  catalogMap?: Map<string, StoreProductRecord>;
   onOpenStory?: (userId: string) => void;
   onCustomAssetsUpdated?: (emojis: CustomEmojiRecord[], stickers: CustomStickerRecord[]) => void;
   onDraftChange?: (hasUnsavedDraft: boolean) => void;
@@ -216,6 +219,7 @@ export function ChatViewport({
   stories = [],
   customEmojis = [],
   customStickers = [],
+  catalogMap,
   onOpenStory,
   onCustomAssetsUpdated,
   onDraftChange,
@@ -294,7 +298,10 @@ export function ChatViewport({
     (mode === 'channel' &&
       channel?.permission === 'owner_only' &&
       server?.ownerId !== currentUser.id);
-  const chatTheme = CHAT_THEMES[currentUser.chatTheme || 'obsidian'] || CHAT_THEMES.obsidian;
+  const chatSurface = resolveChatThemeSurface(
+    currentUser.equippedItems?.chatThemeId || currentUser.chatTheme,
+    catalogMap
+  );
 
   useEffect(() => {
     setDraft('');
@@ -796,7 +803,10 @@ export function ChatViewport({
     .find((m) => m.authorId === currentUser.id && !m.id.startsWith('temp_'))?.id;
 
   return (
-    <div className={`flex-1 flex flex-col min-w-0 relative ${chatTheme.bgClass}`}>
+    <div
+      className={`flex-1 flex flex-col min-w-0 relative ${chatSurface.className}`}
+      style={chatSurface.style}
+    >
       {/* Top Bar */}
       <header className="h-[52px] shrink-0 px-3 sm:px-4 flex items-center justify-between gap-2 border-b border-white/[0.06] bg-black/20 backdrop-blur-sm">
         <div className="flex items-center gap-2 min-w-0">
@@ -854,10 +864,16 @@ export function ChatViewport({
                 status={dmPeer.effectiveStatus}
                 showStatus
                 decoration={dmPeer.avatarDecoration}
+                frameId={dmPeer.equippedItems?.avatarFrameId}
+                animatedDecorationId={dmPeer.equippedItems?.animatedDecorationId}
+                catalogMap={catalogMap}
               />
               <NameText
                 username={dmPeer.username}
                 effect={dmPeer.nameEffect}
+                nameColorId={dmPeer.equippedItems?.nameColorId}
+                usernameEffectId={dmPeer.equippedItems?.usernameEffectId}
+                catalogMap={catalogMap}
                 className="font-display font-semibold text-sm group-hover:underline truncate"
               />
               <span className="hidden sm:inline text-xs text-zinc-400 shrink-0">
@@ -1391,6 +1407,9 @@ export function ChatViewport({
                         username={authorName}
                         size="md"
                         decoration={author?.avatarDecoration}
+                        frameId={author?.equippedItems?.avatarFrameId}
+                        animatedDecorationId={author?.equippedItems?.animatedDecorationId}
+                        catalogMap={catalogMap}
                         hasStory={authorStories.length > 0}
                         hasUnviewedStory={authorHasUnviewed}
                         onStoryClick={
@@ -1410,9 +1429,18 @@ export function ChatViewport({
                           onClick={() => author && onSelectUser(author)}
                           className="font-display font-semibold text-sm hover:underline cursor-pointer"
                         >
-                          <NameText username={authorName} effect={author?.nameEffect} />
+                          <NameText
+                            username={authorName}
+                            effect={author?.nameEffect}
+                            nameColorId={author?.equippedItems?.nameColorId}
+                            usernameEffectId={author?.equippedItems?.usernameEffectId}
+                            catalogMap={catalogMap}
+                          />
                         </button>
                         <RankBadges rankIds={author?.rankIds} ranks={ranks} maxCount={2} />
+                        {(author?.equippedItems?.badgeIds || []).slice(0, 2).map((bid) => (
+                          <DecorationBadgeChip key={bid} badgeId={bid} catalogMap={catalogMap} size="xs" />
+                        ))}
                         {author?.nitroTier && author.nitroTier !== 'none' && (
                           <span className="text-[10px] font-semibold text-[#22D3EE]">NITRO</span>
                         )}

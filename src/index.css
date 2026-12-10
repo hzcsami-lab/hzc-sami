@@ -117,6 +117,82 @@
   animation: nexoraShimmer 8s ease infinite;
 }
 
+@keyframes nexoraFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes nexoraPulseGlow {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes nexoraDriftY {
+  0% {
+    transform: translateY(-8px);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  80% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(28px);
+    opacity: 0;
+  }
+}
+
+@keyframes nexoraSheen {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+.nexora-anim-float {
+  animation: nexoraFloat 3.6s ease-in-out infinite;
+}
+
+.nexora-anim-pulse {
+  animation: nexoraPulseGlow 2.8s ease-in-out infinite;
+}
+
+.nexora-anim-drift {
+  animation: nexoraDriftY 4.5s linear infinite;
+}
+
+.nexora-anim-sheen {
+  animation: nexoraSheen 4.8s ease-in-out infinite;
+}
+
+.nexora-text-gradient-flow {
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: nexoraShimmer 3.8s ease infinite;
+}
+
+.nexora-text-gradient-static {
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -124,3 +200,4 @@
     transition-duration: 0.01ms !important;
   }
 }
+

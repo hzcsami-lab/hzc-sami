@@ -1,5 +1,18 @@
 export type PresenceStatus = 'online' | 'idle' | 'dnd' | 'offline';
 
+export type WorkspaceSpace =
+  | 'home'
+  | 'discover'
+  | 'edu_ai'
+  | 'download'
+  | 'hub'
+  | 'store'
+  | 'topup'
+  | 'wallet'
+  | 'support'
+  | 'owner'
+  | string;
+
 export type PlatformRole = 'platform_owner' | 'moderator' | 'member';
 
 export type ServerVisibility = 'public' | 'private';
@@ -25,7 +38,8 @@ export type ProfileThemeId =
   | 'violet_aurora'
   | 'cobalt_midnight'
   | 'amethyst_velvet'
-  | 'sapphire_slate';
+  | 'sapphire_slate'
+  | (string & {});
 
 export type AvatarDecorationId =
   | 'none'
@@ -34,21 +48,24 @@ export type AvatarDecorationId =
   | 'prism_frame'
   | 'cobalt_crest'
   | 'cyan_pulse_frame'
-  | 'aurora_crown_frame';
+  | 'aurora_crown_frame'
+  | (string & {});
 
 export type NameEffectId =
   | 'none'
   | 'violet_shimmer'
   | 'cyan_neon'
   | 'cobalt_wave'
-  | 'aurora_prism';
+  | 'aurora_prism'
+  | (string & {});
 
 export type ChatThemeId =
   | 'obsidian'
   | 'violet_glow'
   | 'cobalt_grid'
   | 'cyber_teal'
-  | 'midnight_rose';
+  | 'midnight_rose'
+  | (string & {});
 
 export type ServerCategory =
   | 'Gaming'
@@ -57,14 +74,27 @@ export type ServerCategory =
   | 'Art & Design'
   | 'Community';
 
+export type DecorationRarity =
+  | 'free'
+  | 'premium'
+  | 'epic'
+  | 'legendary'
+  | 'exclusive'
+  | 'limited';
+
 export type StoreCategoryId =
   | 'avatar_frames'
   | 'animated_frames'
   | 'profile_banners'
   | 'animated_banners'
-  | 'custom_badges'
-  | 'profile_themes'
+  | 'profile_effects'
   | 'name_effects'
+  | 'name_colors'
+  | 'profile_backgrounds'
+  | 'custom_badges'
+  | 'chat_themes'
+  | 'seasonal_decorations'
+  | 'profile_themes'
   | 'emoji_packs'
   | 'sticker_packs'
   | 'server_decorations'
@@ -72,6 +102,17 @@ export type StoreCategoryId =
   | 'nitro_plans'
   | 'boost_packs'
   | 'ranks';
+
+export interface DecorationRenderConfig {
+  motif: string;
+  primary: string;
+  secondary: string;
+  accent: string;
+  animation?: 'none' | 'spin' | 'pulse' | 'shimmer' | 'float' | 'sparkle' | 'aurora' | 'rain' | 'prism';
+  pattern?: string;
+  glyph?: string;
+  season?: string;
+}
 
 export type ServerPermissionFlag =
   | 'manage_channels'
@@ -100,8 +141,15 @@ export interface AchievementRecord {
 
 export interface EquippedItems {
   avatarFrameId?: string | null;
+  animatedDecorationId?: string | null;
   bannerItemId?: string | null;
   themeItemId?: string | null;
+  profileEffectId?: string | null;
+  usernameEffectId?: string | null;
+  nameColorId?: string | null;
+  profileBackgroundId?: string | null;
+  chatThemeId?: string | null;
+  seasonalItemId?: string | null;
   nameEffect: NameEffectId;
   badgeIds: string[];
   profileBgUrl?: string | null;
@@ -211,15 +259,38 @@ export interface StoreProductRecord {
   priceBdt: number;
   isFree: boolean;
   isLimited: boolean;
+  limitedUntil?: string | null;
   stock: number | null;
   active: boolean;
   animated: boolean;
-  previewType: 'frame' | 'banner' | 'badge' | 'theme' | 'name_effect' | 'pack' | 'server' | 'nitro' | 'boost' | 'rank';
+  rarity?: DecorationRarity;
+  collection?: string;
+  popularity?: number;
+  imageUrl?: string | null;
+  renderConfig?: DecorationRenderConfig;
+  previewType:
+    | 'frame'
+    | 'animated_frame'
+    | 'banner'
+    | 'profile_effect'
+    | 'badge'
+    | 'theme'
+    | 'name_effect'
+    | 'name_color'
+    | 'profile_background'
+    | 'chat_theme'
+    | 'seasonal'
+    | 'pack'
+    | 'server'
+    | 'nitro'
+    | 'boost'
+    | 'rank';
   previewValue: string;
   grantFeature?: PremiumFeatureKey;
   grantDecoration?: AvatarDecorationId;
   grantTheme?: ProfileThemeId;
   grantNameEffect?: NameEffectId;
+  grantChatTheme?: ChatThemeId;
   grantRankId?: string;
   nitroPlan?: 'monthly' | 'yearly';
   boostPackAmount?: number;
@@ -920,3 +991,113 @@ export type WsServerEvent =
   | { type: 'story:deleted'; storyId: string; userId: string }
   | { type: 'custom_assets:updated'; customEmojis: CustomEmojiRecord[]; customStickers: CustomStickerRecord[] }
   | { type: 'xp:level_up'; level: number; xp: number; unlockedAchievements: AchievementRecord[] };
+
+// =========================================================================
+// NEXORA TOPUP (FREE FIRE DIAMOND & VOUCHER MARKETPLACE)
+// =========================================================================
+export type TopupCategoryId =
+  | 'weekly_monthly'
+  | 'weekly_lite'
+  | 'level_up_pass'
+  | 'uid_topup'
+  | 'unipin_voucher';
+
+export type TopupOrderStatus =
+  | 'PENDING_PAYMENT'
+  | 'PAYMENT_SUBMITTED'
+  | 'PAYMENT_VERIFIED'
+  | 'PROCESSING'
+  | 'COMPLETED'
+  | 'REJECTED'
+  | 'FAILED'
+  | 'REFUNDED';
+
+export type TopupDeliveryStatus =
+  | 'AWAITING_PAYMENT'
+  | 'PENDING_VERIFICATION'
+  | 'READY_FOR_DELIVERY'
+  | 'DISPATCHING'
+  | 'DELIVERED'
+  | 'DELIVERY_FAILED'
+  | 'CANCELLED'
+  | 'REFUNDED';
+
+export interface TopupPackageRecord {
+  id: string;
+  category: TopupCategoryId;
+  name: string;
+  diamonds: number | null;
+  priceBdt: number;
+  requiresUid: boolean;
+  allowQuantity: boolean;
+  maxQuantity: number;
+  sortOrder: number;
+  active: boolean;
+  badge?: string | null;
+  description?: string;
+  updatedAt?: string;
+}
+
+export interface TopupOrderRecord {
+  id: string;
+  orderRef: string;
+  userId: string;
+  username: string;
+  packageId: string;
+  packageName: string;
+  category: TopupCategoryId;
+  unitPriceBdt: number;
+  quantity: number;
+  totalAmountBdt: number;
+  playerUid: string | null;
+  verifiedPlayerName: string | null;
+  uidVerificationSource: 'unverified' | 'supplier_api';
+  paymentMethod: 'bkash_manual';
+  bkashReceiverNumber: string;
+  senderNumber: string | null;
+  trxId: string | null;
+  paymentNotes?: string | null;
+  status: TopupOrderStatus;
+  deliveryStatus: TopupDeliveryStatus;
+  supplierOrderRef: string | null;
+  supplierVoucherCode: string | null;
+  supplierError: string | null;
+  attemptCount: number;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  rejectReason?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TopupPaymentVerificationLog {
+  id: string;
+  orderId: string;
+  orderRef: string;
+  actorId: string;
+  actorUsername: string;
+  action:
+    | 'PAYMENT_SUBMITTED'
+    | 'PAYMENT_APPROVED'
+    | 'PAYMENT_REJECTED'
+    | 'SUPPLIER_DISPATCHED'
+    | 'ORDER_COMPLETED'
+    | 'ORDER_FAILED'
+    | 'ORDER_REFUNDED';
+  trxId: string | null;
+  amountBdt: number;
+  note: string;
+  timestamp: string;
+}
+
+export interface TopupSupplierPublicConfig {
+  enabled: boolean;
+  providerName: string;
+  apiBaseUrl: string;
+  partnerId: string;
+  uidLookupUrl: string;
+  autoSubmitOnApproval: boolean;
+  hasApiKey: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}

@@ -52,12 +52,18 @@ import type {
   SocialLinks,
   StoreProductRecord,
   SupportTicketRecord,
+  TopupOrderRecord,
+  TopupPackageRecord,
+  TopupPaymentVerificationLog,
+  TopupSupplierPublicConfig,
   UserReportRecord,
   UserSessionRecord,
   UserStats,
   WalletTransaction,
 } from '../types.ts';
 import { DEFAULT_STORE_PRODUCTS } from './storeCatalog.ts';
+import { DEFAULT_TOPUP_PACKAGES } from './topupCatalog.ts';
+import { findBuiltInDecoration, getAllBuiltInDecorations } from './decorationCatalog.ts';
 
 export const ALL_PREMIUM_FEATURES: PremiumFeatureKey[] = [
   'custom_avatar',
@@ -354,6 +360,8 @@ export interface DatabaseSchema {
   verifiedOwnerIds: string[];
   purchases: PurchaseRecord[];
   storeProducts: StoreProductRecord[];
+  storeCatalogOverrides?: Record<string, Partial<StoreProductRecord>>;
+  storeCatalogDeletedIds?: string[];
   bkashOrders: BkashPaymentOrder[];
   balanceDeposits: BalanceDepositRequest[];
   walletTransactions: WalletTransaction[];
@@ -369,6 +377,61 @@ export interface DatabaseSchema {
   customEmojis: CustomEmojiRecord[];
   customStickers: CustomStickerRecord[];
   eduAiThreads: EduAiThreadRecord[];
+  topupPackages: TopupPackageRecord[];
+  topupOrders: TopupOrderRecord[];
+  topupPaymentLogs: TopupPaymentVerificationLog[];
+  topupSupplierConfig: StoredTopupSupplierConfig;
+}
+
+export interface StoredTopupSupplierConfig {
+  enabled: boolean;
+  providerName: string;
+  apiBaseUrl: string;
+  partnerId: string;
+  uidLookupUrl: string;
+  apiKey: string;
+  autoSubmitOnApproval: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export function createDefaultTopupSupplierConfig(): StoredTopupSupplierConfig {
+  return {
+    enabled: false,
+    providerName: '',
+    apiBaseUrl: '',
+    partnerId: '',
+    uidLookupUrl: '',
+    apiKey: '',
+    autoSubmitOnApproval: false,
+  };
+}
+
+export function toPublicTopupSupplierConfig(
+  cfg: StoredTopupSupplierConfig,
+  envApiKeySet = false
+): TopupSupplierPublicConfig {
+  return {
+    enabled: Boolean(cfg.enabled),
+    providerName: cfg.providerName || '',
+    apiBaseUrl: cfg.apiBaseUrl || '',
+    partnerId: cfg.partnerId || '',
+    uidLookupUrl: cfg.uidLookupUrl || '',
+    autoSubmitOnApproval: Boolean(cfg.autoSubmitOnApproval),
+    hasApiKey: Boolean((cfg.apiKey && cfg.apiKey.trim()) || envApiKeySet),
+    updatedAt: cfg.updatedAt,
+    updatedBy: cfg.updatedBy,
+  };
+}
+
+export function isDuplicateBkashTrxId(db: DatabaseSchema, trxId: string): boolean {
+  const normalized = trxId.trim().toUpperCase();
+  if (!normalized) return false;
+  return (
+    db.bkashOrders.some((o) => (o.trxId || '').toUpperCase() === normalized && o.status !== 'REJECTED') ||
+    db.balanceDeposits.some((d) => (d.trxId || '').toUpperCase() === normalized && d.status !== 'REJECTED') ||
+    (db.topupOrders || []).some((t) => (t.trxId || '').toUpperCase() === normalized && t.status !== 'REJECTED')
+  );
 }
 
 export function createDefaultDb(): DatabaseSchema {
@@ -404,6 +467,8 @@ export function createDefaultDb(): DatabaseSchema {
     verifiedOwnerIds: [],
     purchases: [],
     storeProducts: DEFAULT_STORE_PRODUCTS.map((p) => ({ ...p })),
+    storeCatalogOverrides: {},
+    storeCatalogDeletedIds: [],
     bkashOrders: [],
     balanceDeposits: [],
     walletTransactions: [],
@@ -419,7 +484,49 @@ export function createDefaultDb(): DatabaseSchema {
     customEmojis: [],
     customStickers: [],
     eduAiThreads: [],
+    topupPackages: DEFAULT_TOPUP_PACKAGES.map((p) => ({ ...p })),
+    topupOrders: [],
+    topupPaymentLogs: [],
+    topupSupplierConfig: createDefaultTopupSupplierConfig(),
   };
+}
+
+export function getEffectiveStoreCatalog(db: DatabaseSchema): StoreProductRecord[] {
+  const deleted = new Set(db.storeCatalogDeletedIds || []);
+  const overrides = db.storeCatalogOverrides || {};
+  const seen = new Set<string>();
+  const result: StoreProductRecord[] = [];
+
+  for (const prod of db.storeProducts || []) {
+    if (deleted.has(prod.id) || seen.has(prod.id)) continue;
+    seen.add(prod.id);
+    const ov = overrides[prod.id];
+    result.push(ov ? { ...prod, ...ov, id: prod.id } : prod);
+  }
+
+  for (const dec of getAllBuiltInDecorations()) {
+    if (deleted.has(dec.id) || seen.has(dec.id)) continue;
+    seen.add(dec.id);
+    const ov = overrides[dec.id];
+    result.push(ov ? { ...dec, ...ov, id: dec.id } : dec);
+  }
+
+  return result;
+}
+
+export function findEffectiveStoreProduct(
+  db: DatabaseSchema,
+  id: string | null | undefined
+): StoreProductRecord | undefined {
+  if (!id) return undefined;
+  const deleted = db.storeCatalogDeletedIds || [];
+  if (deleted.includes(id)) return undefined;
+  const overrides = db.storeCatalogOverrides || {};
+  const fromDb = (db.storeProducts || []).find((p) => p.id === id);
+  const base = fromDb || findBuiltInDecoration(id);
+  if (!base) return undefined;
+  const ov = overrides[id];
+  return ov ? { ...base, ...ov, id: base.id } : base;
 }
 
 export function formatNexoraId(seq: number): string {
@@ -831,6 +938,23 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
       Array.isArray(raw.storeProducts) && raw.storeProducts.length > 0
         ? raw.storeProducts
         : DEFAULT_STORE_PRODUCTS.map((p) => ({ ...p })),
+    storeCatalogOverrides:
+      raw.storeCatalogOverrides && typeof raw.storeCatalogOverrides === 'object'
+        ? raw.storeCatalogOverrides
+        : {},
+    storeCatalogDeletedIds: Array.isArray(raw.storeCatalogDeletedIds)
+      ? raw.storeCatalogDeletedIds
+      : [],
+    topupPackages:
+      Array.isArray(raw.topupPackages) && raw.topupPackages.length > 0
+        ? raw.topupPackages
+        : DEFAULT_TOPUP_PACKAGES.map((p) => ({ ...p })),
+    topupOrders: Array.isArray(raw.topupOrders) ? raw.topupOrders : [],
+    topupPaymentLogs: Array.isArray(raw.topupPaymentLogs) ? raw.topupPaymentLogs : [],
+    topupSupplierConfig:
+      raw.topupSupplierConfig && typeof raw.topupSupplierConfig === 'object'
+        ? { ...createDefaultTopupSupplierConfig(), ...raw.topupSupplierConfig }
+        : createDefaultTopupSupplierConfig(),
   };
 
   // Ensure all default ranks exist
@@ -846,6 +970,14 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
   for (const p of DEFAULT_STORE_PRODUCTS) {
     if (!existingProdIds.has(p.id)) {
       db.storeProducts.push({ ...p });
+    }
+  }
+
+  // Ensure all 56 default top-up packages exist without overwriting existing customizations
+  const existingTopupPkgIds = new Set(db.topupPackages.map((p) => p.id));
+  for (const pkg of DEFAULT_TOPUP_PACKAGES) {
+    if (!existingTopupPkgIds.has(pkg.id)) {
+      db.topupPackages.push({ ...pkg });
     }
   }
 

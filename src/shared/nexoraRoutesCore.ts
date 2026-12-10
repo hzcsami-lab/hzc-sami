@@ -19,6 +19,7 @@ import {
   computeEffectiveEntitlements,
   computeLevelFromXp,
   DEFAULT_PRIVACY_SETTINGS,
+  findEffectiveStoreProduct,
   formatNexoraId,
   getUserMaxUploadBytes,
   isNitroActive,
@@ -599,6 +600,9 @@ export async function handleCoreRoutes(
     }
 
     const effEntitlements = computeEffectiveEntitlements(db, currentUser);
+    if (purpose === 'store' && !isOwner) {
+      return jsonRes(403, { error: 'Only Verified Platform Owner can upload store decoration assets.' });
+    }
     if (purpose === 'avatar' && !effEntitlements.includes('custom_avatar')) {
       return jsonRes(403, { error: 'Custom Profile Picture requires unlocking in the NEXORA Store or Nitro.' });
     }
@@ -696,31 +700,62 @@ export async function handleCoreRoutes(
     }
 
     if (typeof body.profileTheme === 'string') {
-      if (!VALID_THEMES.includes(body.profileTheme as ProfileThemeId)) {
+      const themeItem = findEffectiveStoreProduct(db, body.profileTheme);
+      const isLegacyTheme = VALID_THEMES.includes(body.profileTheme as ProfileThemeId);
+      if (!isLegacyTheme && (!themeItem || themeItem.category !== 'profile_themes')) {
         return jsonRes(400, { error: 'Invalid profile theme.' });
       }
-      if (body.profileTheme !== 'default' && !effEntitlements.includes('profile_theme')) {
+      const themeAllowed =
+        body.profileTheme === 'default' ||
+        isOwner ||
+        effEntitlements.includes('profile_theme') ||
+        (themeItem && (themeItem.isFree || (currentUser.ownedStoreItemIds || []).includes(themeItem.id)));
+      if (!themeAllowed) {
         return jsonRes(403, { error: 'Profile themes require unlocking in the NEXORA Store or Nitro.' });
       }
       currentUser.profileTheme = body.profileTheme as ProfileThemeId;
     }
 
     if (typeof body.avatarDecoration === 'string') {
-      if (!VALID_DECORATIONS.includes(body.avatarDecoration as AvatarDecorationId)) {
+      const decoItem = findEffectiveStoreProduct(db, body.avatarDecoration);
+      const isLegacyDeco = VALID_DECORATIONS.includes(body.avatarDecoration as AvatarDecorationId);
+      const isValidDecoItem =
+        decoItem && (decoItem.category === 'avatar_frames' || decoItem.category === 'animated_frames');
+      if (!isLegacyDeco && !isValidDecoItem) {
         return jsonRes(400, { error: 'Invalid avatar decoration.' });
       }
-      if (body.avatarDecoration !== 'none' && !effEntitlements.includes('profile_decoration')) {
+      const decoAllowed =
+        body.avatarDecoration === 'none' ||
+        isOwner ||
+        effEntitlements.includes('profile_decoration') ||
+        (decoItem && (decoItem.isFree || (currentUser.ownedStoreItemIds || []).includes(decoItem.id)));
+      if (!decoAllowed) {
         return jsonRes(403, { error: 'Avatar decorations require unlocking in the Store or Nitro.' });
       }
       currentUser.avatarDecoration = body.avatarDecoration as AvatarDecorationId;
+      if (body.avatarDecoration === 'none') {
+        currentUser.equippedItems.avatarFrameId = null;
+        currentUser.equippedItems.animatedDecorationId = null;
+      } else if (decoItem?.category === 'animated_frames') {
+        currentUser.equippedItems.animatedDecorationId = decoItem.id;
+      } else if (decoItem?.category === 'avatar_frames') {
+        currentUser.equippedItems.avatarFrameId = decoItem.id;
+      }
     }
 
     if (typeof body.nameEffect === 'string') {
-      if (!VALID_NAME_EFFECTS.includes(body.nameEffect as NameEffectId)) {
+      const fxItem = findEffectiveStoreProduct(db, body.nameEffect);
+      const isLegacyFx = VALID_NAME_EFFECTS.includes(body.nameEffect as NameEffectId);
+      if (!isLegacyFx && (!fxItem || fxItem.category !== 'name_effects')) {
         return jsonRes(400, { error: 'Invalid name effect.' });
       }
       currentUser.nameEffect = body.nameEffect as NameEffectId;
       currentUser.equippedItems.nameEffect = currentUser.nameEffect;
+      if (fxItem?.category === 'name_effects') {
+        currentUser.equippedItems.usernameEffectId = fxItem.id;
+      } else if (body.nameEffect === 'none') {
+        currentUser.equippedItems.usernameEffectId = null;
+      }
     }
 
     let presenceChanged = false;
