@@ -1,13 +1,16 @@
 import type {
   AuditLogRecord,
   NotificationRecord,
+  PlatformFeatureFlags,
   SecurityLogRecord,
   ServerRecord,
+  SystemErrorLogRecord,
   WsServerEvent,
 } from '../types.ts';
 import {
   computeLevelFromXp,
   evaluateUserAchievements,
+  isVerifiedOwnerAccount,
   SlidingWindowLimiter,
   toPublicUser,
   type DatabaseSchema,
@@ -764,3 +767,91 @@ export function handleUserDisconnect(userId: string, adapter: NexoraRuntimeAdapt
     }
   }
 }
+
+export function isBlockedBetween(db: DatabaseSchema, userA: string, userB: string): boolean {
+  if (!userA || !userB || userA === userB) return false;
+  return (
+    (db.userBlocks[userA] || []).includes(userB) ||
+    (db.userBlocks[userB] || []).includes(userA)
+  );
+}
+
+export function areAcceptedFriends(db: DatabaseSchema, userA: string, userB: string): boolean {
+  if (userA === userB) return true;
+  return db.friendships.some(
+    (f) =>
+      f.status === 'accepted' &&
+      ((f.requesterId === userA && f.recipientId === userB) ||
+        (f.requesterId === userB && f.recipientId === userA))
+  );
+}
+
+export function isFeatureEnabled(db: DatabaseSchema, flag: keyof PlatformFeatureFlags): boolean {
+  return db.platformConfig?.featureFlags?.[flag] !== false;
+}
+
+export function checkFeatureGate(
+  db: DatabaseSchema,
+  flag: keyof PlatformFeatureFlags,
+  label: string
+): NexoraResponse | null {
+  if (!isFeatureEnabled(db, flag)) {
+    return jsonRes(403, { error: `${label} is temporarily disabled by Platform Owner governance.` });
+  }
+  return null;
+}
+
+export function checkMaintenanceGate(
+  req: NexoraRequest,
+  db: DatabaseSchema,
+  user?: StoredUser | null
+): NexoraResponse | null {
+  if (!db.platformConfig?.maintenanceMode) return null;
+  if (user && isVerifiedOwnerAccount(db, user)) return null;
+  const p = req.pathname;
+  if (
+    p.startsWith('/api/auth/') ||
+    p === '/api/workspace' ||
+    p === '/api/owner/status' ||
+    p === '/api/owner/claim' ||
+    p === '/api/owner/elevate' ||
+    p === '/api/calls/config' ||
+    p === '/api/webrtc/ice-servers' ||
+    p === '/api/push/config' ||
+    p === '/api/preferences'
+  ) {
+    return null;
+  }
+  if (req.method === 'GET' && (p === '/api/notifications' || p === '/api/emergency-alerts')) {
+    return null;
+  }
+  return jsonRes(503, {
+    maintenanceMode: true,
+    error:
+      db.platformConfig.maintenanceMessage ||
+      'NEXORA CHAT is currently in maintenance mode. Please try again later.',
+  });
+}
+
+export function recordSystemError(
+  db: DatabaseSchema,
+  source: string,
+  path: string,
+  statusCode: number,
+  message: string,
+  userId?: string
+): void {
+  if (!Array.isArray(db.systemErrorLogs)) db.systemErrorLogs = [];
+  const rec: SystemErrorLogRecord = {
+    id: newId('err'),
+    timestamp: new Date().toISOString(),
+    source,
+    path,
+    statusCode,
+    message: message.slice(0, 300),
+    userId,
+  };
+  db.systemErrorLogs.unshift(rec);
+  if (db.systemErrorLogs.length > 250) db.systemErrorLogs.length = 250;
+}
+

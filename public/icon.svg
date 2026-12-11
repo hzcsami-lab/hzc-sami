@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="nxGrad" x1="64" y1="64" x2="448" y2="448" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6D5DF6"/>
+      <stop offset="52%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="nxGlow" x1="120" y1="120" x2="392" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C4B5FD"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="118" fill="#111214"/>
+  <rect x="28" y="28" width="456" height="456" rx="96" fill="url(#nxGrad)" fill-opacity="0.14" stroke="url(#nxGrad)" stroke-width="10"/>
+  <circle cx="256" cy="256" r="144" stroke="url(#nxGlow)" stroke-width="10" stroke-opacity="0.45" stroke-dasharray="18 14"/>
+  <path d="M168 352V160H208L304 282V160H344V352H304L208 230V352H168Z" fill="url(#nxGrad)"/>
+  <circle cx="356" cy="148" r="22" fill="#22D3EE"/>
+</svg>

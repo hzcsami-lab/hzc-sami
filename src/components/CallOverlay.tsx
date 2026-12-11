@@ -55,31 +55,45 @@ function RemoteVideoTile({
   peer,
   user,
   audioOutputId,
+  onAudioUnlockNeeded,
+  unlockTrigger,
 }: {
   peer: RemotePeerState;
   user?: PublicUser;
   audioOutputId: string;
+  onAudioUnlockNeeded: () => void;
+  unlockTrigger: number;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
-    if (videoRef.current && peer.stream) {
-      videoRef.current.srcObject = peer.stream;
+    const stream = peer.stream;
+    if (videoRef.current && stream) {
+      videoRef.current.srcObject = stream;
+      void videoRef.current.play().catch(() => {});
     }
-    if (audioRef.current && peer.stream) {
-      audioRef.current.srcObject = peer.stream;
-      const el = audioRef.current as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
-      if (audioOutputId && typeof el.setSinkId === 'function') {
-        void el.setSinkId(audioOutputId).catch(() => {});
+    if (audioRef.current && stream) {
+      const audioEl = audioRef.current as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+      audioEl.srcObject = stream;
+      audioEl.muted = false;
+      audioEl.volume = 1;
+      if (audioOutputId && typeof audioEl.setSinkId === 'function') {
+        void audioEl.setSinkId(audioOutputId).catch(() => {});
       }
+      void audioEl.play().catch(() => {
+        onAudioUnlockNeeded();
+      });
     }
-  }, [peer.stream, audioOutputId]);
+  }, [peer.stream, audioOutputId, unlockTrigger, onAudioUnlockNeeded]);
 
   const hasVideoTrack = Boolean(
     peer.cameraOn &&
       peer.stream &&
       peer.stream.getVideoTracks().some((t) => t.readyState === 'live' && t.enabled)
+  );
+  const hasLiveAudio = Boolean(
+    peer.stream && peer.stream.getAudioTracks().some((t) => t.readyState === 'live' && t.enabled)
   );
 
   return (
@@ -115,6 +129,7 @@ function RemoteVideoTile({
           </span>
         </span>
         <span className="flex items-center gap-1.5 shrink-0">
+          {hasLiveAudio && !peer.muted && <Volume2 className="w-3 h-3 text-emerald-400" />}
           {peer.muted && <MicOff className="w-3 h-3 text-rose-400" />}
           {peer.screenSharing && <Monitor className="w-3 h-3 text-[#22D3EE]" />}
         </span>
@@ -142,6 +157,8 @@ export function CallOverlay({
   const [screenSharing, setScreenSharing] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [audioUnlockTick, setAudioUnlockTick] = useState(0);
   const [turnConfigured, setTurnConfigured] = useState<boolean>(false);
   const [remotePeers, setRemotePeers] = useState<Record<string, RemotePeerState>>({});
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
@@ -153,6 +170,7 @@ export function CallOverlay({
   const screenStreamRef = useRef<MediaStream | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const makingOfferRef = useRef<Map<string, boolean>>(new Map());
   const iceRestartTimerRef = useRef<Map<string, number>>(new Map());
@@ -209,6 +227,7 @@ export function CallOverlay({
     makingOfferRef.current.clear();
     pcsRef.current.forEach((pc) => pc.close());
     pcsRef.current.clear();
+    remoteStreamsRef.current.clear();
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -217,6 +236,7 @@ export function CallOverlay({
     setMuted(false);
     setCameraOn(false);
     setScreenSharing(false);
+    setAudioBlocked(false);
     setMediaError(null);
   }, []);
 
@@ -292,22 +312,45 @@ export function CallOverlay({
       };
 
       pc.ontrack = (ev) => {
-        const stream = ev.streams[0] || new MediaStream([ev.track]);
+        let persistent = remoteStreamsRef.current.get(peerUserId);
+        if (!persistent) {
+          persistent = new MediaStream();
+          remoteStreamsRef.current.set(peerUserId, persistent);
+        }
+        const incomingTracks = ev.streams[0] ? ev.streams[0].getTracks() : [ev.track];
+        for (const tr of incomingTracks) {
+          if (!persistent.getTracks().some((existing) => existing.id === tr.id)) {
+            persistent.addTrack(tr);
+          }
+        }
+        const snapshotStream = new MediaStream(persistent.getTracks());
         setRemotePeers((prev) => ({
           ...prev,
           [peerUserId]: {
             userId: peerUserId,
-            stream,
-            connectionState: pc.connectionState || 'connecting',
+            stream: snapshotStream,
+            connectionState:
+              pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed'
+                ? 'connected'
+                : pc.connectionState || 'connecting',
             muted: prev[peerUserId]?.muted ?? false,
-            cameraOn: prev[peerUserId]?.cameraOn ?? (ev.track.kind === 'video'),
+            cameraOn:
+              prev[peerUserId]?.cameraOn ??
+              snapshotStream.getVideoTracks().some((t) => t.readyState === 'live'),
             screenSharing: prev[peerUserId]?.screenSharing ?? false,
           },
         }));
       };
 
       const updateConnState = () => {
-        const state = pc.connectionState || pc.iceConnectionState || 'connecting';
+        const rawConn = pc.connectionState;
+        const rawIce = pc.iceConnectionState;
+        const state =
+          rawConn === 'failed' || rawIce === 'failed'
+            ? 'failed'
+            : rawConn === 'connected' || rawIce === 'connected' || rawIce === 'completed'
+            ? 'connected'
+            : rawConn || rawIce || 'connecting';
         setRemotePeers((prev) => ({
           ...prev,
           [peerUserId]: {
@@ -387,16 +430,21 @@ export function CallOverlay({
     (async () => {
       if (navigator.mediaDevices?.getUserMedia) {
         let stream: MediaStream | null = null;
+        const audioConstraints: MediaTrackConstraints = {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        };
         if (activeCall.mediaMode === 'video') {
           try {
             stream = await navigator.mediaDevices.getUserMedia({
-              audio: true,
+              audio: audioConstraints,
               video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
             });
           } catch {
             // Fallback to audio-only if camera fails on mobile/desktop
             try {
-              stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
               setMediaError('Camera could not start; joined with microphone audio only.');
             } catch (err) {
               setMediaError(
@@ -408,7 +456,7 @@ export function CallOverlay({
           }
         } else {
           try {
-            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
           } catch (err) {
             setMediaError(
               err instanceof Error
@@ -829,6 +877,22 @@ export function CallOverlay({
             </button>
           </div>
 
+          {audioBlocked && (
+            <div className="mx-5 mt-3 px-4 py-2.5 rounded-xl bg-[#06B6D4]/15 border border-[#06B6D4]/40 flex items-center justify-between gap-3 text-xs text-cyan-200">
+              <span>Your browser paused incoming call audio playback. Tap to enable speaker audio.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAudioBlocked(false);
+                  setAudioUnlockTick((n) => n + 1);
+                }}
+                className="min-h-[36px] px-3 rounded-lg bg-[#06B6D4] text-slate-950 font-semibold whitespace-nowrap cursor-pointer"
+              >
+                Tap to Enable Audio
+              </button>
+            </div>
+          )}
+
           {mediaError && (
             <div className="mx-5 mt-3 px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-xs text-amber-200">
               {mediaError}
@@ -871,6 +935,8 @@ export function CallOverlay({
                 peer={peer}
                 user={usersMap.get(peer.userId)}
                 audioOutputId={selectedSinkId}
+                onAudioUnlockNeeded={() => setAudioBlocked(true)}
+                unlockTrigger={audioUnlockTick}
               />
             ))}
           </div>

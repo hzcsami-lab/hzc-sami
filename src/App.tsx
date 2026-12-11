@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppWindow,
   BadgeCheck,
   Bell,
   Bot,
@@ -10,8 +11,10 @@ import {
   Compass,
   Crown,
   Flag,
+  Gamepad2,
   Gem,
   GraduationCap,
+  HardDrive,
   Hash,
   History,
   Home,
@@ -22,9 +25,12 @@ import {
   Lock,
   LogOut,
   Menu,
+  MessageSquare,
   Mic,
+  Moon,
   MoreHorizontal,
   Orbit,
+  Palette,
   PhoneOff,
   Plus,
   Rocket,
@@ -34,6 +40,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Sun,
   Trash2,
   Trophy,
   UserPlus,
@@ -42,28 +49,38 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { AiEcosystemView } from './components/AiEcosystemView';
 import { AuthScreen } from './components/AuthScreen';
 import { Avatar, NameText, RankBadges } from './components/Avatar';
 import { CallOverlay, type ActiveCallSession } from './components/CallOverlay';
 import { ChannelModal } from './components/ChannelModal';
 import { ChatViewport, type ForwardDestination } from './components/ChatViewport';
+import { CloudDriveView } from './components/CloudDriveView';
+import { CommunitiesEcosystemView } from './components/CommunitiesEcosystemView';
 import { CommunityHub } from './components/CommunityHub';
 import { ConstellationView } from './components/ConstellationView';
+import { CreatorStudioView } from './components/CreatorStudioView';
 import { DecorationBadgeChip } from './components/DecorationRenderer';
 import { DiscoverServersView } from './components/DiscoverServersView';
 import { DownloadAppView } from './components/DownloadAppView';
 import { EduAiView } from './components/EduAiView';
 import { EmergencyAlertBanner } from './components/EmergencyAlertBanner';
+import { FriendsGroupsView } from './components/FriendsGroupsView';
 import { FriendsView } from './components/FriendsView';
+import { GamingEcosystemView } from './components/GamingEcosystemView';
 import { GroupDmModal } from './components/GroupDmModal';
 import { HomeView } from './components/HomeView';
+import { MarketplaceHubView } from './components/MarketplaceHubView';
 import { MemoryCapsuleView } from './components/MemoryCapsuleView';
+import { MiniAppsProductivityView } from './components/MiniAppsProductivityView';
 import { NexoraAiDrawer } from './components/NexoraAiDrawer';
+import { NotificationsView } from './components/NotificationsView';
 import { OwnerDashboard } from './components/OwnerDashboard';
 import { PremiumStore } from './components/PremiumStore';
 import { ProfileSettingsModal } from './components/ProfileSettingsModal';
 import { ServerModal } from './components/ServerModal';
 import { ServerStudioModal } from './components/ServerStudioModal';
+import { SettingsPassportView } from './components/SettingsPassportView';
 import { StoryViewerModal } from './components/StoryViewerModal';
 import { SupportCenter } from './components/SupportCenter';
 import { TopupView } from './components/TopupView';
@@ -71,6 +88,9 @@ import { TradingCardsView } from './components/TradingCardsView';
 import { UniverseView } from './components/UniverseView';
 import { UserPopover } from './components/UserPopover';
 import { WalletView } from './components/WalletView';
+import { ecosystemApi } from './lib/ecosystemApi';
+import { registerNexoraServiceWorker, useOnlineStatus } from './lib/pushClient';
+import { DEFAULT_UI_PREFS } from './shared/nexoraCore';
 import {
   api,
   ApiError,
@@ -99,6 +119,7 @@ import type {
   MessageRecord,
   NotificationPrefs,
   NotificationRecord,
+  PlatformConfigState,
   PrivacySettings,
   PublicProfileStory,
   PublicUser,
@@ -109,6 +130,8 @@ import type {
   ServerVisibility,
   StoreProductRecord,
   StoreSku,
+  ThemeMode,
+  UserUiPreferences,
   WorkspaceSpace,
   WsServerEvent,
 } from './types';
@@ -277,7 +300,19 @@ export default function App() {
     messages: Array<MessageRecord & { authorUsername: string; authorAvatarUrl: string; contextLabel: string; serverId?: string }>;
     users: PublicUser[];
     servers: Array<{ id: string; name: string; iconUrl: string | null; iconColor: string; visibility: ServerVisibility; memberCount: number; isMember: boolean }>;
+    cloudFiles?: Array<{ id: string; fileName: string; folderName: string; ownerUsername: string }>;
+    events?: Array<{ id: string; title: string; category: string; startsAt: string }>;
   } | null>(null);
+  const [uiPrefs, setUiPrefs] = useState<UserUiPreferences>(() => {
+    const savedTheme =
+      typeof window !== 'undefined' ? window.localStorage.getItem('nexora_theme') : null;
+    return {
+      ...DEFAULT_UI_PREFS,
+      themeMode: savedTheme === 'light' ? 'light' : 'dark',
+    };
+  });
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfigState | null>(null);
+  const isOnline = useOnlineStatus();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationAlerts, setNotificationAlerts] = useState<NotificationRecord[]>([]);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
@@ -386,17 +421,29 @@ export default function App() {
     () =>
       new Set([
         'home',
+        'messages',
+        'friends',
+        'communities',
         'discover',
         'universe',
+        'gaming',
+        'ai_studio',
+        'creator_studio',
+        'marketplace',
         'constellation',
         'capsules',
         'cards',
         'edu_ai',
         'download',
         'hub',
+        'events',
+        'mini_apps',
+        'cloud',
         'store',
         'topup',
         'wallet',
+        'notifications',
+        'settings',
         'support',
         'owner',
       ]),
@@ -704,6 +751,8 @@ export default function App() {
       setCustomStickers(data.customStickers || []);
       setApkRelease(data.apkRelease || null);
       if (data.notificationPrefs) setNotificationPrefs(data.notificationPrefs);
+      if (data.uiPrefs) setUiPrefs(data.uiPrefs);
+      if (data.platformConfig) setPlatformConfig(data.platformConfig);
       setUnreadCounts(data.unreadCounts || {});
       setVoiceOccupancy(data.voiceOccupancy || {});
 
@@ -777,6 +826,31 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     if (params.has('checkout_cancelled')) {
       window.history.replaceState({}, '', window.location.pathname);
+    }
+    void registerNexoraServiceWorker();
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (uiPrefs.themeMode === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      window.localStorage.setItem('nexora_theme', uiPrefs.themeMode);
+    } catch {
+      // ignore storage restrictions
+    }
+  }, [uiPrefs.themeMode]);
+
+  const handleSetThemeMode = useCallback((mode: ThemeMode) => {
+    setUiPrefs((prev) => ({ ...prev, themeMode: mode }));
+    if (currentUserRef.current) {
+      void ecosystemApi
+        .updatePreferences({ themeMode: mode })
+        .then((res) => setUiPrefs(res.preferences))
+        .catch(() => {});
     }
   }, []);
 
@@ -1877,255 +1951,84 @@ export default function App() {
           <Plus className="w-5 h-5" />
         </button>
 
-        {/* Bottom Platform Spaces */}
+        {/* 16-Section Ecosystem Navigation Rail */}
         <div className="mt-auto pt-2 border-t border-white/10 w-full flex flex-col items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setActiveSpace('discover');
-                setMobileNavOpen(false);
-              })
-            }
-            title="Discover Communities"
-            aria-label="Discover Communities"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'discover'
-                ? 'rounded-xl bg-gradient-to-br from-[#06B6D4] to-[#6D5DF6] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-emerald-300 hover:text-white hover:border-emerald-400/50'
-            }`}
-          >
-            <Compass className="w-4 h-4" />
-          </button>
+          {[
+            { id: 'messages', label: 'Messages & DMs', icon: MessageSquare, color: 'text-sky-300' },
+            { id: 'friends', label: 'Friends & Family Groups', icon: Users, color: 'text-[#8E82FF]' },
+            { id: 'communities', label: 'Communities & Map', icon: Compass, color: 'text-emerald-300' },
+            { id: 'universe', label: 'NEXORA Universe', icon: Orbit, color: 'text-violet-300' },
+            { id: 'gaming', label: 'Gaming & Arcade', icon: Gamepad2, color: 'text-cyan-300' },
+            { id: 'ai_studio', label: 'AI Studio & Bots', icon: Bot, color: 'text-[#22D3EE]' },
+            { id: 'creator_studio', label: 'Creator Studio', icon: Palette, color: 'text-amber-300' },
+            { id: 'marketplace', label: 'Marketplace & Auctions', icon: Sparkles, color: 'text-[#A59BFF]' },
+            { id: 'wallet', label: 'NEXORA Wallet & Topup', icon: Wallet, color: 'text-blue-300' },
+            { id: 'cloud', label: 'NEXORA Cloud Drive', icon: HardDrive, color: 'text-emerald-300' },
+            { id: 'events', label: 'Events & XP Hub', icon: Trophy, color: 'text-amber-300' },
+            { id: 'mini_apps', label: 'Mini Apps & OS', icon: AppWindow, color: 'text-cyan-300' },
+            { id: 'notifications', label: 'Notifications', icon: Bell, color: 'text-rose-300' },
+            { id: 'settings', label: 'Settings & Passport', icon: Settings, color: 'text-zinc-300' },
+            { id: 'owner', label: 'Owner Governance', icon: Shield, color: 'text-[#8E82FF]' },
+          ].map((navItem) => {
+            const Icon = navItem.icon;
+            const isSelected =
+              activeSpace === navItem.id ||
+              (navItem.id === 'friends' && (activeSpace === 'constellation' || activeSpace === 'capsules' || (activeSpace === 'home' && activeHomeTarget === 'friends'))) ||
+              (navItem.id === 'communities' && activeSpace === 'discover') ||
+              (navItem.id === 'gaming' && activeSpace === 'cards') ||
+              (navItem.id === 'ai_studio' && activeSpace === 'edu_ai') ||
+              (navItem.id === 'marketplace' && activeSpace === 'store') ||
+              (navItem.id === 'wallet' && activeSpace === 'topup') ||
+              (navItem.id === 'events' && activeSpace === 'hub') ||
+              (navItem.id === 'settings' && (activeSpace === 'support' || activeSpace === 'download'));
 
-          <button
-            type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setActiveSpace('universe');
-                setMobileNavOpen(false);
-              })
-            }
-            title="NEXORA Universe"
-            aria-label="NEXORA Universe"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'universe'
-                ? 'rounded-xl bg-gradient-to-br from-[#6D5DF6] to-[#22D3EE] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-violet-300 hover:text-white hover:border-violet-400/50'
-            }`}
-          >
-            <Orbit className="w-4 h-4" />
-          </button>
+            return (
+              <button
+                key={navItem.id}
+                type="button"
+                onClick={() =>
+                  safeNavigate(() => {
+                    if (navItem.id === 'messages') {
+                      setActiveSpace('home');
+                      const firstDm = dmThreads[0]?.id || groupDms[0]?.id || 'overview';
+                      setActiveHomeTarget(firstDm);
+                    } else if (navItem.id === 'owner') {
+                      setOwnerInitialTab(undefined);
+                      setActiveSpace('owner');
+                    } else if (navItem.id === 'marketplace') {
+                      setStoreHighlightSku(null);
+                      setActiveSpace('marketplace');
+                    } else {
+                      setActiveSpace(navItem.id);
+                    }
+                    setMobileNavOpen(false);
+                  })
+                }
+                title={navItem.label}
+                aria-label={navItem.label}
+                className={`relative w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
+                  isSelected
+                    ? 'rounded-xl bg-gradient-to-br from-[#6D5DF6] to-[#06B6D4] border-transparent text-white'
+                    : `rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 ${navItem.color} hover:text-white hover:border-[#6D5DF6]/50`
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                {navItem.id === 'notifications' && unreadAlertsCount > 0 && (
+                  <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 border-2 border-[#111214]" />
+                )}
+              </button>
+            );
+          })}
 
+          {/* Quick Theme Mode Toggle */}
           <button
             type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setActiveSpace('constellation');
-                setMobileNavOpen(false);
-              })
-            }
-            title="Friend Constellation"
-            aria-label="Friend Constellation"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'constellation'
-                ? 'rounded-xl bg-gradient-to-br from-[#3B82F6] to-[#22D3EE] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-cyan-300 hover:text-white hover:border-cyan-400/50'
-            }`}
+            onClick={() => handleSetThemeMode(uiPrefs.themeMode === 'dark' ? 'light' : 'dark')}
+            title={uiPrefs.themeMode === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label="Toggle Light/Dark Theme"
+            className="w-11 h-11 flex items-center justify-center rounded-2xl hover:rounded-xl bg-[#1B1C21] border border-white/10 text-amber-300 hover:text-white cursor-pointer shrink-0"
           >
-            <Sparkles className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setActiveSpace('capsules');
-                setMobileNavOpen(false);
-              })
-            }
-            title="Memory Capsule"
-            aria-label="Memory Capsule"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'capsules'
-                ? 'rounded-xl bg-gradient-to-br from-[#6D5DF6] to-[#3B82F6] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-indigo-300 hover:text-white hover:border-indigo-400/50'
-            }`}
-          >
-            <CalendarClock className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setActiveSpace('cards');
-                setMobileNavOpen(false);
-              })
-            }
-            title="Digital Trading Cards"
-            aria-label="Digital Trading Cards"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'cards'
-                ? 'rounded-xl bg-gradient-to-br from-[#6D5DF6] to-[#22D3EE] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-amber-300 hover:text-white hover:border-amber-400/50'
-            }`}
-          >
-            <Layers className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setActiveSpace('edu_ai');
-                setMobileNavOpen(false);
-              })
-            }
-            title="NEXORA Study AI Tutor"
-            aria-label="NEXORA Study AI Tutor"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'edu_ai'
-                ? 'rounded-xl bg-gradient-to-br from-[#6D5DF6] to-[#22D3EE] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-[#22D3EE] hover:text-white hover:border-[#22D3EE]/50'
-            }`}
-          >
-            <GraduationCap className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setActiveSpace('hub');
-                setMobileNavOpen(false);
-              })
-            }
-            title="Community Hub (XP, Events & Marketplace)"
-            aria-label="Community Hub"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'hub'
-                ? 'rounded-xl bg-gradient-to-br from-[#06B6D4] to-[#3B82F6] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-cyan-300 hover:text-white hover:border-cyan-400/50'
-            }`}
-          >
-            <Trophy className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setStoreHighlightSku(null);
-                setActiveSpace('store');
-                setMobileNavOpen(false);
-              })
-            }
-            title="NEXORA Premium Store"
-            aria-label="NEXORA Premium Store"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'store'
-                ? 'rounded-xl bg-gradient-to-br from-[#6D5DF6] to-[#3B82F6] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-[#A59BFF] hover:text-white hover:border-[#6D5DF6]/50'
-            }`}
-          >
-            <Sparkles className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setActiveSpace('topup');
-                setMobileNavOpen(false);
-              })
-            }
-            title="NEXORA TOPUP (Free Fire)"
-            aria-label="NEXORA TOPUP"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'topup'
-                ? 'rounded-xl bg-gradient-to-br from-[#06B6D4] to-[#6D5DF6] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-[#22D3EE] hover:text-white hover:border-[#22D3EE]/50'
-            }`}
-          >
-            <Gem className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setActiveSpace('wallet');
-                setMobileNavOpen(false);
-              })
-            }
-            title="Wallet & bKash Orders"
-            aria-label="Wallet and bKash Orders"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'wallet'
-                ? 'rounded-xl bg-[#3B82F6] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-zinc-300 hover:text-white hover:border-[#3B82F6]/50'
-            }`}
-          >
-            <Wallet className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setActiveSpace('download');
-                setMobileNavOpen(false);
-              })
-            }
-            title="Download Android APK"
-            aria-label="Download Android APK"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'download'
-                ? 'rounded-xl bg-gradient-to-br from-[#3B82F6] to-[#06B6D4] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-zinc-300 hover:text-white hover:border-[#22D3EE]/50'
-            }`}
-          >
-            <Smartphone className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setActiveSpace('support');
-                setMobileNavOpen(false);
-              })
-            }
-            title="Support Center"
-            aria-label="Support Center"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'support'
-                ? 'rounded-xl bg-[#6D5DF6] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-zinc-300 hover:text-white hover:border-[#6D5DF6]/50'
-            }`}
-          >
-            <LifeBuoy className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              safeNavigate(() => {
-                setOwnerInitialTab(undefined);
-                setActiveSpace('owner');
-                setMobileNavOpen(false);
-              })
-            }
-            title="Owner & Governance Console"
-            aria-label="Owner Console"
-            className={`w-11 h-11 flex items-center justify-center border transition-all cursor-pointer shrink-0 ${
-              activeSpace === 'owner'
-                ? 'rounded-xl bg-[#6D5DF6] border-transparent text-white'
-                : 'rounded-2xl hover:rounded-xl bg-[#1B1C21] border-white/10 text-zinc-300 hover:text-white hover:border-[#6D5DF6]/50'
-            }`}
-          >
-            <Shield className="w-4 h-4" />
+            {uiPrefs.themeMode === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
         </div>
       </nav>
@@ -2839,7 +2742,11 @@ export default function App() {
   ) : null;
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#111214] text-[#F2F3F5] flex relative pb-14 lg:pb-0">
+    <div
+      className={`h-screen w-screen overflow-hidden bg-[#111214] text-[#F2F3F5] flex relative pb-14 lg:pb-0 ${
+        uiPrefs.themeMode === 'light' ? 'nx-light-shell' : ''
+      }`}
+    >
       {/* Desktop Left Columns */}
       <div className="hidden lg:flex h-full">{navigationColumns}</div>
 
@@ -2854,8 +2761,18 @@ export default function App() {
         </div>
       )}
 
-      {/* Center Viewport Column (includes Emergency Alert Broadcasts) */}
+      {/* Center Viewport Column (includes Offline, Maintenance & Emergency Banners) */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        {!isOnline && (
+          <div className="px-4 py-2 bg-amber-500/20 border-b border-amber-500/40 text-xs text-amber-200 text-center font-medium">
+            You are offline. Cached interface remains available; live messages resume when reconnected.
+          </div>
+        )}
+        {platformConfig?.maintenanceMode && (
+          <div className="px-4 py-2 bg-rose-500/20 border-b border-rose-500/40 text-xs text-rose-200 text-center font-medium">
+            {platformConfig.maintenanceMessage}
+          </div>
+        )}
         <EmergencyAlertBanner
           alerts={emergencyAlerts}
           onAlertUpdated={(alertId) =>
@@ -2895,32 +2812,41 @@ export default function App() {
             void api.getEmergencyAlerts().then((res) => setEmergencyAlerts(res.alerts)).catch(() => {});
           }}
           onCatalogChanged={() => void refreshStoreCatalog()}
+          onPlatformConfigChanged={(cfg) => setPlatformConfig(cfg)}
           initialTab={ownerInitialTab}
         />
-      ) : activeSpace === 'discover' ? (
-        <DiscoverServersView
-          onJoinedServer={async (serverId) => {
-            await loadWorkspace();
-            setActiveSpace(serverId);
-          }}
-          onOpenServer={(serverId) => handleSelectServer(serverId)}
-        />
-      ) : activeSpace === 'universe' ? (
-        <UniverseView
+      ) : activeSpace === 'friends' || activeSpace === 'constellation' || activeSpace === 'capsules' ? (
+        <FriendsGroupsView
+          key={activeSpace}
+          initialTab={
+            activeSpace === 'constellation'
+              ? 'constellation'
+              : activeSpace === 'capsules'
+              ? 'capsules'
+              : 'friends'
+          }
           currentUser={currentUser}
-          users={users}
-          onOpenMobileNav={() => setMobileNavOpen(true)}
-          onEnteredServer={(srv) => handleSelectServer(srv.id)}
-          onRefreshWorkspace={async () => {
-            await loadWorkspace();
-          }}
-        />
-      ) : activeSpace === 'constellation' ? (
-        <ConstellationView
-          currentUser={currentUser}
+          usersMap={usersMap}
+          friendships={friendships}
+          acceptedFriends={acceptedFriends}
+          blockedUserIds={blockedUserIds}
+          servers={servers}
+          ranks={ranks}
+          catalogMap={catalogMap}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           onInspectUser={(u) => setInspectedUser(u)}
-          onStartDm={(targetUser) => {
+          onBlockChanged={(ids) => setBlockedUserIds(ids)}
+          onOpenDm={(thread, targetUser) => {
+            setUsers((prev) =>
+              prev.some((u) => u.id === targetUser.id) ? prev : [...prev, targetUser]
+            );
+            setDmThreads((prev) =>
+              prev.some((t) => t.id === thread.id) ? prev : [...prev, thread]
+            );
+            setActiveSpace('home');
+            setActiveHomeTarget(thread.id);
+          }}
+          onStartDmWithUser={(targetUser) => {
             void api.openDm(targetUser.id).then((res) => {
               setUsers((prev) =>
                 prev.some((u) => u.id === targetUser.id) ? prev : [...prev, targetUser]
@@ -2940,47 +2866,78 @@ export default function App() {
               startCall('dm', res.thread.id, targetUser.username, mediaMode);
             });
           }}
-          onAddFriendNavigate={() =>
-            safeNavigate(() => {
-              setActiveSpace('home');
-              setActiveHomeTarget('friends');
-            })
-          }
-        />
-      ) : activeSpace === 'capsules' ? (
-        <MemoryCapsuleView
-          currentUser={currentUser}
-          acceptedFriends={acceptedFriends}
-          onOpenMobileNav={() => setMobileNavOpen(true)}
-        />
-      ) : activeSpace === 'cards' ? (
-        <TradingCardsView
-          currentUser={currentUser}
-          acceptedFriends={acceptedFriends}
-          onOpenMobileNav={() => setMobileNavOpen(true)}
-          onUserUpdated={(u) => setCurrentUser(u)}
-        />
-      ) : activeSpace === 'edu_ai' ? (
-        <EduAiView />
-      ) : activeSpace === 'download' ? (
-        <DownloadAppView
-          apkRelease={apkRelease}
-          isVerifiedOwner={currentUser.isVerifiedOwner}
-          onOpenOwnerApkManager={() => {
-            setOwnerInitialTab('apk');
-            setActiveSpace('owner');
+          onFriendshipAdded={(fr, targetUser, dmThread) => {
+            setUsers((prev) =>
+              prev.some((u) => u.id === targetUser.id) ? prev : [...prev, targetUser]
+            );
+            setFriendships((prev) =>
+              prev.some((f) => f.id === fr.id) ? prev : [...prev, fr]
+            );
+            if (dmThread) {
+              setDmThreads((prev) =>
+                prev.some((t) => t.id === dmThread.id) ? prev : [...prev, dmThread]
+              );
+            }
+          }}
+          onFriendshipAccepted={(fr, dmThread) => {
+            setFriendships((prev) => prev.map((f) => (f.id === fr.id ? fr : f)));
+            setDmThreads((prev) =>
+              prev.some((t) => t.id === dmThread.id) ? prev : [...prev, dmThread]
+            );
+          }}
+          onFriendshipRemoved={(friendshipId) => {
+            setFriendships((prev) => prev.filter((f) => f.id !== friendshipId));
           }}
         />
-      ) : activeSpace === 'hub' ? (
-        <CommunityHub
+      ) : activeSpace === 'communities' || activeSpace === 'discover' || activeSpace === 'events' || activeSpace === 'hub' ? (
+        <CommunitiesEcosystemView
+          key={activeSpace === 'events' || activeSpace === 'hub' ? 'events_hub' : 'discover'}
+          initialTab={activeSpace === 'events' || activeSpace === 'hub' ? 'events_hub' : 'discover'}
           currentUser={currentUser}
           servers={servers}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onServerJoined={async (serverId) => {
+            await loadWorkspace();
+            setActiveSpace(serverId);
+          }}
           onUserUpdated={(u) => setCurrentUser(u)}
+        />
+      ) : activeSpace === 'universe' ? (
+        <UniverseView
+          currentUser={currentUser}
+          users={users}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onEnteredServer={(srv) => handleSelectServer(srv.id)}
+          onRefreshWorkspace={async () => {
+            await loadWorkspace();
+          }}
+        />
+      ) : activeSpace === 'gaming' || activeSpace === 'cards' ? (
+        <GamingEcosystemView
+          key={activeSpace}
+          initialTab={activeSpace === 'cards' ? 'cards' : 'arcade'}
+          currentUser={currentUser}
+          acceptedFriends={acceptedFriends}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onUserUpdated={(u) => setCurrentUser(u)}
+        />
+      ) : activeSpace === 'ai_studio' || activeSpace === 'edu_ai' ? (
+        <AiEcosystemView
+          key={activeSpace}
+          initialTab={activeSpace === 'edu_ai' ? 'study_ai' : 'companion'}
+          currentUser={currentUser}
+          servers={servers}
           onOpenMobileNav={() => setMobileNavOpen(true)}
         />
-      ) : activeSpace === 'store' ? (
-        <PremiumStore
+      ) : activeSpace === 'creator_studio' ? (
+        <CreatorStudioView
           currentUser={currentUser}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      ) : activeSpace === 'marketplace' || activeSpace === 'store' ? (
+        <MarketplaceHubView
+          currentUser={currentUser}
+          acceptedFriends={acceptedFriends}
           highlightSku={storeHighlightSku}
           pendingSessionId={pendingCheckoutSessionId}
           onClearPendingSession={() => {
@@ -2994,19 +2951,103 @@ export default function App() {
           onOpenWallet={() => setActiveSpace('wallet')}
         />
       ) : activeSpace === 'topup' ? (
-        <TopupView
-          currentUser={currentUser}
-          onOpenMobileNav={() => setMobileNavOpen(true)}
-        />
+        <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+          <div className="px-4 py-2 bg-[#16171B] border-b border-white/[0.06] flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveSpace('wallet')}
+              className="px-3 py-1.5 rounded-xl bg-[#111214] border border-white/10 text-xs text-zinc-300 hover:text-white cursor-pointer"
+            >
+              Wallet & bKash
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSpace('topup')}
+              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#06B6D4] to-[#6D5DF6] text-xs font-semibold text-white cursor-pointer"
+            >
+              NEXORA TOPUP
+            </button>
+          </div>
+          <TopupView
+            currentUser={currentUser}
+            onOpenMobileNav={() => setMobileNavOpen(true)}
+          />
+        </div>
       ) : activeSpace === 'wallet' ? (
-        <WalletView
+        <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+          <div className="px-4 py-2 bg-[#16171B] border-b border-white/[0.06] flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveSpace('wallet')}
+              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#6D5DF6] to-[#3B82F6] text-xs font-semibold text-white cursor-pointer"
+            >
+              Wallet & bKash
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSpace('topup')}
+              className="px-3 py-1.5 rounded-xl bg-[#111214] border border-white/10 text-xs text-[#22D3EE] hover:text-white cursor-pointer"
+            >
+              NEXORA TOPUP (Free Fire)
+            </button>
+          </div>
+          <WalletView
+            currentUser={currentUser}
+            onOpenMobileNav={() => setMobileNavOpen(true)}
+            onOpenStore={() => setActiveSpace('marketplace')}
+          />
+        </div>
+      ) : activeSpace === 'cloud' ? (
+        <CloudDriveView
           currentUser={currentUser}
           onOpenMobileNav={() => setMobileNavOpen(true)}
-          onOpenStore={() => setActiveSpace('store')}
         />
-      ) : activeSpace === 'support' ? (
-        <SupportCenter
+      ) : activeSpace === 'mini_apps' ? (
+        <MiniAppsProductivityView
           currentUser={currentUser}
+          uiPrefs={uiPrefs}
+          onUiPrefsUpdated={(next) => setUiPrefs(next)}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      ) : activeSpace === 'notifications' ? (
+        <NotificationsView
+          notifications={notificationAlerts}
+          notificationPrefs={notificationPrefs}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onMarkRead={(id) => {
+            setNotificationAlerts((prev) => prev.map((a) => (a.id === id ? { ...a, read: true } : a)));
+            if (!id.startsWith('al_') && !id.startsWith('sys_')) {
+              void api.markNotificationRead(id).catch(() => {});
+            }
+          }}
+          onMarkAllRead={() => {
+            setNotificationAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
+            void api.markAllNotificationsRead().catch(() => {});
+          }}
+          onClearAll={() => {
+            setNotificationAlerts([]);
+            void api.clearNotifications().catch(() => {});
+          }}
+          onNavigateSpace={(sp) => safeNavigate(() => setActiveSpace(sp))}
+          onToggleDnd={() => void handleToggleDnd()}
+          onToggleSound={() => void handleToggleSound(!notificationPrefs.soundEnabled)}
+          onTogglePush={() => void handleToggleBrowserPush(!notificationPrefs.browserPushEnabled)}
+        />
+      ) : activeSpace === 'settings' || activeSpace === 'support' || activeSpace === 'download' ? (
+        <SettingsPassportView
+          key={activeSpace}
+          initialTab={
+            activeSpace === 'support' ? 'support' : activeSpace === 'download' ? 'android' : 'general'
+          }
+          currentUser={currentUser}
+          uiPrefs={uiPrefs}
+          apkRelease={apkRelease}
+          onThemeChange={handleSetThemeMode}
+          onOpenProfileModal={() => setProfileModalOpen(true)}
+          onOpenOwnerApkManager={() => {
+            setOwnerInitialTab('apk');
+            setActiveSpace('owner');
+          }}
           onOpenMobileNav={() => setMobileNavOpen(true)}
         />
       ) : activeSpace === 'home' && activeHomeTarget === 'overview' ? (
@@ -3020,12 +3061,13 @@ export default function App() {
           ranks={ranks}
           unreadCounts={unreadCounts}
           catalogMap={catalogMap}
+          uiPrefs={uiPrefs}
+          onUiPrefsUpdated={(next) => setUiPrefs(next)}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           onNavigateSpace={(sp) => safeNavigate(() => setActiveSpace(sp))}
           onOpenFriendsPage={() =>
             safeNavigate(() => {
-              setActiveSpace('home');
-              setActiveHomeTarget('friends');
+              setActiveSpace('friends');
             })
           }
           onOpenDm={(threadId) => handleSelectDm(threadId)}
@@ -3328,7 +3370,7 @@ export default function App() {
         </button>
       </nav>
 
-      {/* Mobile "More" Action Sheet */}
+      {/* Mobile "More" 16-Section Ecosystem Action Sheet */}
       {mobileMoreOpen && (
         <div
           className="lg:hidden fixed inset-0 z-40 bg-black/70 flex items-end"
@@ -3336,117 +3378,54 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full rounded-t-2xl bg-[#18191D] border-t border-white/10 p-4 pb-6 grid grid-cols-2 gap-2.5 max-h-[75vh] overflow-y-auto"
+            className="w-full rounded-t-2xl bg-[#18191D] border-t border-white/10 p-4 pb-6 grid grid-cols-2 gap-2.5 max-h-[78vh] overflow-y-auto"
           >
+            {[
+              { id: 'friends', label: 'Friends & Family', icon: Users, color: 'text-[#8E82FF]' },
+              { id: 'communities', label: 'Communities & Map', icon: Compass, color: 'text-emerald-300' },
+              { id: 'universe', label: 'NEXORA Universe', icon: Orbit, color: 'text-violet-300' },
+              { id: 'gaming', label: 'Gaming & Arcade', icon: Gamepad2, color: 'text-cyan-300' },
+              { id: 'ai_studio', label: 'AI Studio & Bots', icon: Bot, color: 'text-[#22D3EE]' },
+              { id: 'creator_studio', label: 'Creator Studio', icon: Palette, color: 'text-amber-300' },
+              { id: 'marketplace', label: 'Marketplace', icon: Sparkles, color: 'text-[#A59BFF]' },
+              { id: 'wallet', label: 'Wallet & Topup', icon: Wallet, color: 'text-blue-300' },
+              { id: 'cloud', label: 'NEXORA Cloud', icon: HardDrive, color: 'text-emerald-300' },
+              { id: 'events', label: 'Events & XP Hub', icon: Trophy, color: 'text-amber-300' },
+              { id: 'mini_apps', label: 'Mini Apps & OS', icon: AppWindow, color: 'text-cyan-300' },
+              { id: 'notifications', label: `Notifications (${unreadAlertsCount})`, icon: Bell, color: 'text-rose-300' },
+              { id: 'settings', label: 'Settings & Passport', icon: Settings, color: 'text-zinc-300' },
+              { id: 'owner', label: 'Owner Governance', icon: Shield, color: 'text-[#8E82FF]' },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    safeNavigate(() => setActiveSpace(item.id));
+                  }}
+                  className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
+                >
+                  <Icon className={`w-4 h-4 ${item.color}`} />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
             <button
               type="button"
               onClick={() => {
+                handleSetThemeMode(uiPrefs.themeMode === 'dark' ? 'light' : 'dark');
                 setMobileMoreOpen(false);
-                safeNavigate(() => setActiveSpace('universe'));
               }}
               className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
             >
-              <Orbit className="w-4 h-4 text-violet-300" />
-              <span>NEXORA Universe</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                safeNavigate(() => setActiveSpace('constellation'));
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 text-cyan-300" />
-              <span>Constellation</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                safeNavigate(() => setActiveSpace('capsules'));
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <CalendarClock className="w-4 h-4 text-indigo-300" />
-              <span>Memory Capsule</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                safeNavigate(() => setActiveSpace('cards'));
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <Layers className="w-4 h-4 text-amber-300" />
-              <span>Trading Cards</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                safeNavigate(() => setActiveSpace('discover'));
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <Compass className="w-4 h-4 text-emerald-300" />
-              <span>Discover</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                safeNavigate(() => setActiveSpace('edu_ai'));
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <GraduationCap className="w-4 h-4 text-[#22D3EE]" />
-              <span>Study AI Tutor</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                safeNavigate(() => setActiveSpace('download'));
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <Smartphone className="w-4 h-4 text-[#22D3EE]" />
-              <span>Android APK</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                safeNavigate(() => setActiveSpace('topup'));
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <Gem className="w-4 h-4 text-[#22D3EE]" />
-              <span>NEXORA TOPUP</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                safeNavigate(() => setActiveSpace('wallet'));
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <Wallet className="w-4 h-4 text-[#3B82F6]" />
-              <span>Wallet & bKash</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                safeNavigate(() => setActiveSpace('support'));
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <LifeBuoy className="w-4 h-4 text-[#6D5DF6]" />
-              <span>Support Center</span>
+              {uiPrefs.themeMode === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-300" />
+              ) : (
+                <Moon className="w-4 h-4 text-[#8E82FF]" />
+              )}
+              <span>{uiPrefs.themeMode === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
             </button>
             <button
               type="button"
@@ -3458,61 +3437,6 @@ export default function App() {
             >
               <Search className="w-4 h-4 text-zinc-300" />
               <span>Global Search</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                setNotificationsOpen(true);
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <Bell className="w-4 h-4 text-amber-300" />
-              <span>Notifications ({unreadAlertsCount})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                setAiDrawerOpen(true);
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <Bot className="w-4 h-4 text-cyan-300" />
-              <span>NEXORA AI</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                setShowCallHistory(true);
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <History className="w-4 h-4 text-emerald-300" />
-              <span>Call History</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                setProfileModalOpen(true);
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <Settings className="w-4 h-4 text-zinc-300" />
-              <span>Profile & 2FA</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                safeNavigate(() => setActiveSpace('owner'));
-              }}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#111214] border border-white/10 text-xs font-medium text-white flex items-center gap-2 cursor-pointer"
-            >
-              <Shield className="w-4 h-4 text-[#8E82FF]" />
-              <span>Owner Console</span>
             </button>
           </div>
         </div>
@@ -3702,13 +3626,45 @@ export default function App() {
                       </button>
                     );
                   })}
+                  {(remoteSearchResults?.cloudFiles || []).map((cf) => (
+                    <button
+                      key={cf.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveSpace('cloud');
+                        setGlobalSearchOpen(false);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.05] flex items-center justify-between text-xs text-white cursor-pointer"
+                    >
+                      <span>Cloud · {cf.fileName}</span>
+                      <span className="text-zinc-500">
+                        {cf.folderName} · {cf.ownerUsername}
+                      </span>
+                    </button>
+                  ))}
+                  {(remoteSearchResults?.events || []).map((ev) => (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveSpace('events');
+                        setGlobalSearchOpen(false);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.05] flex items-center justify-between text-xs text-white cursor-pointer"
+                    >
+                      <span>Event · {ev.title}</span>
+                      <span className="text-zinc-500">{ev.category}</span>
+                    </button>
+                  ))}
                   {(remoteSearchResults?.servers.length || 0) === 0 &&
                     globalSearchResults.servers.length === 0 &&
                     globalSearchResults.channels.length === 0 &&
                     (remoteSearchResults?.users.length || 0) === 0 &&
                     globalSearchResults.users.length === 0 &&
                     (remoteSearchResults?.messages.length || 0) === 0 &&
-                    globalSearchResults.messages.length === 0 && (
+                    globalSearchResults.messages.length === 0 &&
+                    (remoteSearchResults?.cloudFiles?.length || 0) === 0 &&
+                    (remoteSearchResults?.events?.length || 0) === 0 && (
                       <p className="text-xs text-zinc-500 text-center py-6">No matches found.</p>
                     )}
                 </>

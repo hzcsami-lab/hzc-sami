@@ -71,9 +71,17 @@ import type {
   TradingCardRarity,
   UserReportRecord,
 } from '../types';
+import { ecosystemApi } from '../lib/ecosystemApi';
 import { Avatar, RankBadges } from './Avatar';
 import { StoreItemThumbnail } from './DecorationRenderer';
 import { TradingCardGraphic } from './TradingCardGraphic';
+import type {
+  AuctionRecord,
+  MiniAppRecord,
+  PlatformConfigState,
+  SystemErrorLogRecord,
+  TournamentRecord,
+} from '../types';
 
 type OwnerTab =
   | 'servers'
@@ -88,7 +96,8 @@ type OwnerTab =
   | 'emergency'
   | 'support'
   | 'security'
-  | 'audit';
+  | 'audit'
+  | 'governance';
 
 interface OwnerDashboardProps {
   currentUser: PublicUser;
@@ -99,6 +108,7 @@ interface OwnerDashboardProps {
   onApkUpdated?: (apk: ApkReleaseRecord | null) => void;
   onEmergencyChanged?: () => void;
   onCatalogChanged?: () => void;
+  onPlatformConfigChanged?: (cfg: PlatformConfigState) => void;
   initialTab?: OwnerTab;
 }
 
@@ -132,6 +142,7 @@ export function OwnerDashboard({
   onApkUpdated,
   onEmergencyChanged,
   onCatalogChanged,
+  onPlatformConfigChanged,
   initialTab,
 }: OwnerDashboardProps) {
   const [statusInfo, setStatusInfo] = useState<OwnerStatusInfo | null>(null);
@@ -296,6 +307,18 @@ export function OwnerDashboard({
   const [editTopupPrice, setEditTopupPrice] = useState('');
   const [editTopupBadge, setEditTopupBadge] = useState('');
 
+  // Governance & Ecosystem state
+  const [govConfig, setGovConfig] = useState<PlatformConfigState | null>(null);
+  const [govHealth, setGovHealth] = useState<{
+    metrics: Record<string, number>;
+    integrations: Record<string, { configured: boolean; status: string }>;
+    errorLogs: SystemErrorLogRecord[];
+  } | null>(null);
+  const [govMiniApps, setGovMiniApps] = useState<MiniAppRecord[]>([]);
+  const [govAuctions, setGovAuctions] = useState<AuctionRecord[]>([]);
+  const [govTournaments, setGovTournaments] = useState<TournamentRecord[]>([]);
+  const [restoreMode, setRestoreMode] = useState<'merge' | 'replace'>('merge');
+
   const loadGateStatus = useCallback(async () => {
     setLoadingGate(true);
     try {
@@ -367,6 +390,19 @@ export function OwnerDashboard({
         setEmergencyAlerts(emgRes.alerts);
         setStoreProducts(catRes.products);
         setOwnerCards(crdRes.cards);
+
+        const [cfgRes, hlthRes, maRes, aucRes, trnRes] = await Promise.all([
+          ecosystemApi.getOwnerPlatformConfig().catch(() => null),
+          ecosystemApi.getOwnerSystemHealth().catch(() => null),
+          ecosystemApi.getMiniApps().catch(() => ({ apps: [] })),
+          ecosystemApi.getAuctions().catch(() => ({ auctions: [] })),
+          ecosystemApi.getTournaments().catch(() => ({ tournaments: [] })),
+        ]);
+        if (cfgRes) setGovConfig(cfgRes.config);
+        if (hlthRes) setGovHealth(hlthRes);
+        setGovMiniApps(maRes.apps || []);
+        setGovAuctions(aucRes.auctions || []);
+        setGovTournaments(trnRes.tournaments || []);
       }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Unable to load dashboard data.');
@@ -1217,6 +1253,7 @@ export function OwnerDashboard({
             { id: 'support', label: 'Support Queue', icon: LifeBuoy },
             { id: 'security', label: 'Security & Reports', icon: ShieldAlert },
             { id: 'audit', label: 'Audit Logs', icon: Activity },
+            { id: 'governance', label: 'Governance & Ecosystem', icon: ShieldCheck },
           ].map((t) => {
             const Icon = t.icon;
             return (
@@ -3636,6 +3673,340 @@ export function OwnerDashboard({
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {/* Governance & Ecosystem Tab */}
+        {activeTab === 'governance' && (
+          <div className="space-y-6">
+            {/* Maintenance Mode & Feature Flags */}
+            {govConfig && (
+              <div className="p-5 rounded-2xl bg-[#16171B] border border-white/[0.06] space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display font-bold text-base text-white">
+                      Maintenance Mode & Feature Flags
+                    </h2>
+                    <p className="text-xs text-zinc-400">
+                      Maintenance mode returns HTTP 503 for non-owner users while keeping Owner Console accessible.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const next = await ecosystemApi.updateOwnerPlatformConfig({
+                        maintenanceMode: !govConfig.maintenanceMode,
+                      });
+                      setGovConfig(next.config);
+                      onPlatformConfigChanged?.(next.config);
+                      setNotice(
+                        next.config.maintenanceMode
+                          ? 'Maintenance Mode ENABLED.'
+                          : 'Maintenance Mode DISABLED.'
+                      );
+                    }}
+                    className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                      govConfig.maintenanceMode
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-[#212329] border border-white/10 text-zinc-200'
+                    }`}
+                  >
+                    {govConfig.maintenanceMode ? 'Maintenance: ON (Disable)' : 'Maintenance: OFF (Enable)'}
+                  </button>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={govConfig.maintenanceMessage}
+                    onChange={(e) =>
+                      setGovConfig({ ...govConfig, maintenanceMessage: e.target.value })
+                    }
+                    className="flex-1 min-h-[38px] px-3 rounded-xl bg-[#111214] border border-white/10 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const next = await ecosystemApi.updateOwnerPlatformConfig({
+                        maintenanceMessage: govConfig.maintenanceMessage,
+                      });
+                      setGovConfig(next.config);
+                      onPlatformConfigChanged?.(next.config);
+                      setNotice('Maintenance banner message saved.');
+                    }}
+                    className="min-h-[38px] px-4 rounded-xl bg-[#6D5DF6] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Save Message
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                  {Object.entries(govConfig.featureFlags).map(([flagKey, enabled]) => (
+                    <button
+                      key={flagKey}
+                      type="button"
+                      onClick={async () => {
+                        const next = await ecosystemApi.updateOwnerPlatformConfig({
+                          featureFlags: { [flagKey]: !enabled },
+                        });
+                        setGovConfig(next.config);
+                        onPlatformConfigChanged?.(next.config);
+                        setNotice(`Feature "${flagKey}" ${!enabled ? 'enabled' : 'disabled'}.`);
+                      }}
+                      className={`p-3 rounded-xl border text-left text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                        enabled
+                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                          : 'bg-[#111214] border-white/10 text-zinc-400'
+                      }`}
+                    >
+                      <span className="font-medium capitalize">{flagKey}</span>
+                      <span className="font-mono-tabular font-bold">{enabled ? 'ON' : 'OFF'}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Database JSON Backup & Safe Restore */}
+            <div className="p-5 rounded-2xl bg-[#16171B] border border-white/[0.06] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display font-bold text-base text-white">
+                    Full Ecosystem JSON Backup & Restore
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Export all users, servers, messages, transactions, and ecosystem modules, or restore safely with merge/replace mode.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const backup = await ecosystemApi.exportOwnerFullBackup();
+                    const blob = new Blob([JSON.stringify(backup, null, 2)], {
+                      type: 'application/json',
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `nexora-full-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                    setNotice('Full database JSON backup downloaded.');
+                  }}
+                  className="min-h-[38px] px-4 rounded-xl bg-gradient-to-r from-[#6D5DF6] to-[#3B82F6] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download Full Backup</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-white/[0.06] text-xs">
+                <select
+                  value={restoreMode}
+                  onChange={(e) => setRestoreMode(e.target.value as 'merge' | 'replace')}
+                  className="min-h-[38px] px-3 rounded-xl bg-[#111214] border border-white/10 text-white"
+                >
+                  <option value="merge">Safe Merge Mode (Preserve existing records)</option>
+                  <option value="replace">Full Snapshot Replace Mode</option>
+                </select>
+                <label className="min-h-[38px] px-4 py-2 rounded-xl bg-[#212329] border border-white/10 hover:border-[#22D3EE]/40 text-zinc-200 cursor-pointer flex items-center gap-1.5">
+                  <Upload className="w-3.5 h-3.5 text-[#22D3EE]" />
+                  <span>Upload & Restore JSON</span>
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      try {
+                        const text = await file.text();
+                        const parsed = JSON.parse(text);
+                        const snapshot = parsed.snapshot || parsed;
+                        const res = await ecosystemApi.restoreOwnerFullBackup(snapshot, restoreMode);
+                        setNotice(
+                          `Restored (${res.mode}): ${res.usersCount} users, ${res.serversCount} servers.`
+                        );
+                        void loadDashboardData();
+                      } catch (err) {
+                        setBannerError(
+                          err instanceof Error ? err.message : 'Invalid backup JSON file.'
+                        );
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* External Integrations Status & System Health */}
+            {govHealth && (
+              <div className="p-5 rounded-2xl bg-[#16171B] border border-white/[0.06] space-y-4">
+                <h2 className="font-display font-bold text-base text-white">
+                  System Health & External Integrations Status
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {Object.entries(govHealth.integrations).map(([key, info]) => (
+                    <div
+                      key={key}
+                      className="p-3.5 rounded-xl bg-[#111214] border border-white/[0.06] space-y-1 text-xs"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-white uppercase">{key}</span>
+                        <span
+                          className={`font-mono-tabular font-bold ${
+                            info.configured ? 'text-emerald-400' : 'text-amber-300'
+                          }`}
+                        >
+                          {info.configured ? 'CONFIGURED' : 'NOT CONFIGURED'}
+                        </span>
+                      </div>
+                      <p className="text-zinc-400">{info.status}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {govHealth.errorLogs.length > 0 && (
+                  <div className="space-y-2 pt-2">
+                    <h3 className="text-xs font-semibold text-zinc-300">Recent Server Error Logs</h3>
+                    <div className="max-h-48 overflow-y-auto space-y-1.5">
+                      {govHealth.errorLogs.map((errLog) => (
+                        <div
+                          key={errLog.id}
+                          className="p-2.5 rounded-lg bg-[#111214] border border-rose-500/20 text-xs flex items-center justify-between gap-2"
+                        >
+                          <span className="text-rose-300 truncate">
+                            [{errLog.statusCode}] {errLog.path} — {errLog.message}
+                          </span>
+                          <span className="text-zinc-500 font-mono-tabular shrink-0">
+                            {formatTimestamp(errLog.timestamp)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Mini App Approvals & Ecosystem Moderation */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <div className="p-5 rounded-2xl bg-[#16171B] border border-white/[0.06] space-y-3">
+                <h2 className="font-display font-bold text-sm text-white">
+                  Mini App Review Queue ({govMiniApps.length})
+                </h2>
+                <div className="space-y-2 max-h-64 overflow-y-auto">
+                  {govMiniApps.map((app) => (
+                    <div
+                      key={app.id}
+                      className="p-3 rounded-xl bg-[#111214] border border-white/[0.05] flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-white truncate">{app.name}</div>
+                        <div className="text-zinc-400">
+                          {app.developerUsername} · {app.status}
+                        </div>
+                      </div>
+                      {app.status !== 'APPROVED' && (
+                        <div className="flex gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await ecosystemApi.reviewOwnerMiniApp(app.id, 'APPROVED');
+                              setGovMiniApps((prev) =>
+                                prev.map((a) => (a.id === app.id ? res.app : a))
+                              );
+                              setNotice(`Approved mini app "${app.name}".`);
+                            }}
+                            className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold cursor-pointer"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await ecosystemApi.reviewOwnerMiniApp(
+                                app.id,
+                                'REJECTED',
+                                'Policy review rejected'
+                              );
+                              setGovMiniApps((prev) =>
+                                prev.map((a) => (a.id === app.id ? res.app : a))
+                              );
+                              setNotice(`Rejected mini app "${app.name}".`);
+                            }}
+                            className="px-2.5 py-1 rounded bg-rose-600/30 text-rose-300 cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-5 rounded-2xl bg-[#16171B] border border-white/[0.06] space-y-3">
+                <h2 className="font-display font-bold text-sm text-white">
+                  Active Auctions ({govAuctions.filter((a) => a.status === 'active').length}) & Tournaments ({govTournaments.filter((t) => t.status !== 'cancelled').length})
+                </h2>
+                <div className="space-y-2 max-h-64 overflow-y-auto text-xs">
+                  {govAuctions
+                    .filter((a) => a.status === 'active')
+                    .map((a) => (
+                      <div
+                        key={a.id}
+                        className="p-3 rounded-xl bg-[#111214] border border-white/[0.05] flex items-center justify-between gap-2"
+                      >
+                        <span className="text-white truncate">
+                          Auction: {a.title} (৳{a.currentBidBdt})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await ecosystemApi.cancelAuction(a.id);
+                            setGovAuctions((prev) =>
+                              prev.map((x) => (x.id === a.id ? res.auction : x))
+                            );
+                            setNotice(`Cancelled auction "${a.title}".`);
+                          }}
+                          className="px-2.5 py-1 rounded bg-rose-600/25 text-rose-300 cursor-pointer shrink-0"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ))}
+                  {govTournaments
+                    .filter((t) => t.status === 'registration' || t.status === 'live')
+                    .map((t) => (
+                      <div
+                        key={t.id}
+                        className="p-3 rounded-xl bg-[#111214] border border-white/[0.05] flex items-center justify-between gap-2"
+                      >
+                        <span className="text-white truncate">
+                          Tournament: {t.title} ({t.participants.length} players)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await ecosystemApi.cancelTournament(t.id);
+                            setGovTournaments((prev) =>
+                              prev.map((x) => (x.id === t.id ? res.tournament : x))
+                            );
+                            setNotice(`Cancelled tournament "${t.title}".`);
+                          }}
+                          className="px-2.5 py-1 rounded bg-rose-600/25 text-rose-300 cursor-pointer shrink-0"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              </div>
             </div>
           </div>
         )}

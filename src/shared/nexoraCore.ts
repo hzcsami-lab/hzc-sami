@@ -66,6 +66,30 @@ import type {
   UserSessionRecord,
   UserStats,
   WalletTransaction,
+  HoloRoomRecord,
+  CreatorProfileRecord,
+  TimelinePostRecord,
+  QaQuestionRecord,
+  StandalonePollRecord,
+  TournamentRecord,
+  ArcadeScoreRecord,
+  WatchPartyRecord,
+  ClanRecord,
+  UserMissionProgress,
+  AiMeetingNoteRecord,
+  UserAiBotRecord,
+  AuctionRecord,
+  MiniAppRecord,
+  GiftTransactionRecord,
+  CollabWorkspaceRecord,
+  CloudFileRecord,
+  CalendarEventRecord,
+  DeveloperApiKeyRecord,
+  PrivateGroupRecord,
+  PushSubscriptionRecord,
+  UserUiPreferences,
+  PlatformConfigState,
+  SystemErrorLogRecord,
 } from '../types.ts';
 import { DEFAULT_STORE_PRODUCTS } from './storeCatalog.ts';
 import { DEFAULT_TOPUP_PACKAGES } from './topupCatalog.ts';
@@ -400,6 +424,31 @@ export interface DatabaseSchema {
   userTradingCards: OwnedTradingCard[];
   cardTrades: CardTradeRecord[];
   cardTradeHistory: CardTradeHistoryRecord[];
+  // Ecosystem Modules 1–35 & Governance
+  holoRooms: HoloRoomRecord[];
+  creatorProfiles: CreatorProfileRecord[];
+  timelinePosts: TimelinePostRecord[];
+  qaQuestions: QaQuestionRecord[];
+  standalonePolls: StandalonePollRecord[];
+  tournaments: TournamentRecord[];
+  arcadeScores: ArcadeScoreRecord[];
+  watchParties: WatchPartyRecord[];
+  clans: ClanRecord[];
+  missionProgressByUser: Record<string, UserMissionProgress>;
+  aiMeetingNotes: AiMeetingNoteRecord[];
+  aiBots: UserAiBotRecord[];
+  auctions: AuctionRecord[];
+  miniApps: MiniAppRecord[];
+  giftTransactions: GiftTransactionRecord[];
+  collabWorkspaces: CollabWorkspaceRecord[];
+  cloudFiles: CloudFileRecord[];
+  calendarEvents: CalendarEventRecord[];
+  devApiKeys: DeveloperApiKeyRecord[];
+  privateGroups: PrivateGroupRecord[];
+  pushSubscriptions: PushSubscriptionRecord[];
+  uiPrefsByUser: Record<string, UserUiPreferences>;
+  platformConfig: PlatformConfigState;
+  systemErrorLogs: SystemErrorLogRecord[];
 }
 
 export interface StoredTopupSupplierConfig {
@@ -452,6 +501,137 @@ export function isDuplicateBkashTrxId(db: DatabaseSchema, trxId: string): boolea
     (db.topupOrders || []).some((t) => (t.trxId || '').toUpperCase() === normalized && t.status !== 'REJECTED')
   );
 }
+
+export const DEFAULT_UI_PREFS: UserUiPreferences = {
+  themeMode: 'dark',
+  homeWidgets: {
+    showWelcome: true,
+    showQuickActions: true,
+    showFriendRequests: true,
+    showRecentChats: true,
+    showRecommendations: true,
+    showLifeSummary: true,
+  },
+  osWidgetIds: ['clock', 'missions', 'wallet', 'calendar', 'quick_notes'],
+  interests: ['Community', 'Gaming', 'AI & Tech', 'Design'],
+};
+
+export function createDefaultPlatformConfig(): PlatformConfigState {
+  return {
+    maintenanceMode: false,
+    maintenanceMessage: 'NEXORA CHAT is undergoing scheduled ecosystem maintenance. Please check back shortly.',
+    featureFlags: {
+      holoRooms: true,
+      tournaments: true,
+      arcade: true,
+      watchParty: true,
+      aiStudio: true,
+      aiBots: true,
+      auctions: true,
+      miniApps: true,
+      cloudDrive: true,
+      creatorStudio: true,
+      newsroom: true,
+      familyGroups: true,
+      developerHub: true,
+    },
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+export const DEFAULT_MINI_APPS: MiniAppRecord[] = [
+  {
+    id: 'mapp_pomodoro',
+    developerId: 'system',
+    developerUsername: 'NEXORA Core',
+    name: 'Focus Pomodoro',
+    tagline: '25/5 deep-work session timer',
+    description: 'Built-in study & creator focus timer with automatic session tracking.',
+    category: 'Productivity',
+    launchMode: 'builtin_tool',
+    builtinKey: 'pomodoro',
+    permissions: ['local_timer'],
+    status: 'APPROVED',
+    installCount: 0,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'mapp_markdown',
+    developerId: 'system',
+    developerUsername: 'NEXORA Core',
+    name: 'Quick Scratchpad',
+    tagline: 'Instant note & snippet scratchpad',
+    description: 'Clean real-time notes and checklist scratchpad synced cleanly inside your ecosystem.',
+    category: 'Study',
+    launchMode: 'builtin_tool',
+    builtinKey: 'markdown_pad',
+    permissions: ['workspace_notes'],
+    status: 'APPROVED',
+    installCount: 0,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'mapp_budget',
+    developerId: 'system',
+    developerUsername: 'NEXORA Core',
+    name: 'Squad Split Calc',
+    tagline: 'Fair expense & prize pool splitter',
+    description: 'Calculate team tournament prize splits, bKash totals, and event costs instantly.',
+    category: 'Utilities',
+    launchMode: 'builtin_tool',
+    builtinKey: 'budget_calc',
+    permissions: ['calculator'],
+    status: 'APPROVED',
+    installCount: 0,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'mapp_units',
+    developerId: 'system',
+    developerUsername: 'NEXORA Core',
+    name: 'Unit & Currency Lab',
+    tagline: 'Fast measurement & time zone converter',
+    description: 'Convert data sizes, lengths, temperatures, and common units without leaving NEXORA.',
+    category: 'Utilities',
+    launchMode: 'builtin_tool',
+    builtinKey: 'unit_conv',
+    permissions: ['none'],
+    status: 'APPROVED',
+    installCount: 0,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+export const DEFAULT_NEWSROOM_POSTS: TimelinePostRecord[] = [
+  {
+    id: 'post_newsroom_welcome',
+    authorId: 'system',
+    authorUsername: 'NEXORA Editorial',
+    authorAvatarUrl: '/src/assets/images/nexora_brand_mark_1796781626036.jpg',
+    scope: 'newsroom',
+    title: 'Welcome to the NEXORA Ecosystem Upgrade',
+    body: 'Explore Dark & Light themes, Holo Rooms, Creator Studio, Tournaments, Arcade leaderboards, Cloud Drive, Smart Calendar, AI Studio, Mini Apps, and Governance tools — all connected to your NEXORA ID.',
+    category: 'Platform Release',
+    likedByIds: [],
+    comments: [],
+    pinned: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+export const MISSION_CATALOG = [
+  { id: 'daily_checkin', kind: 'daily' as const, title: 'Daily Ecosystem Check-In', description: 'Visit NEXORA today and claim your daily login pulse.', target: 1, xpReward: 60 },
+  { id: 'daily_chat_5', kind: 'daily' as const, title: 'Active Voice in Chat', description: 'Have at least 5 sent messages recorded on your account.', target: 5, xpReward: 95 },
+  { id: 'daily_arcade_win', kind: 'daily' as const, title: 'Arcade Challenger', description: 'Win at least 1 match in NEXORA Arcade today.', target: 1, xpReward: 110 },
+  { id: 'weekly_social_builder', kind: 'weekly' as const, title: 'Community Connector', description: 'Join at least 1 server or clan and keep your streak alive.', target: 1, xpReward: 180 },
+];
+
+export const DAILY_MYSTERIES = [
+  { prompt: 'I have keys that open no locks, space without rooms, and you can enter yet never step inside. What am I?', answer: 'keyboard', hint: 'You type messages on it every day.' },
+  { prompt: 'What travels faster than sound across planets yet lives inside a silent fiber cable?', answer: 'light', hint: 'Photons and laser signals.' },
+  { prompt: 'The more you share me with friends in a community, the stronger I grow — yet you cannot weigh me. What am I?', answer: 'knowledge', hint: 'Think Study AI & Q&A Arena.' },
+  { prompt: 'I keep memories locked until a chosen date in the future, then unlock at zero second. What NEXORA feature am I?', answer: 'capsule', hint: 'Memory ____.' },
+];
 
 export function createDefaultDb(): DatabaseSchema {
   return {
@@ -513,6 +693,30 @@ export function createDefaultDb(): DatabaseSchema {
     userTradingCards: [],
     cardTrades: [],
     cardTradeHistory: [],
+    holoRooms: [],
+    creatorProfiles: [],
+    timelinePosts: DEFAULT_NEWSROOM_POSTS.map((p) => ({ ...p })),
+    qaQuestions: [],
+    standalonePolls: [],
+    tournaments: [],
+    arcadeScores: [],
+    watchParties: [],
+    clans: [],
+    missionProgressByUser: {},
+    aiMeetingNotes: [],
+    aiBots: [],
+    auctions: [],
+    miniApps: DEFAULT_MINI_APPS.map((m) => ({ ...m })),
+    giftTransactions: [],
+    collabWorkspaces: [],
+    cloudFiles: [],
+    calendarEvents: [],
+    devApiKeys: [],
+    privateGroups: [],
+    pushSubscriptions: [],
+    uiPrefsByUser: {},
+    platformConfig: createDefaultPlatformConfig(),
+    systemErrorLogs: [],
   };
 }
 
@@ -587,6 +791,11 @@ export function isNitroActive(user: StoredUser): boolean {
 export function getUserMaxUploadBytes(user: StoredUser, isOwner: boolean): number {
   if (isOwner || isNitroActive(user)) return 12 * 1024 * 1024;
   return 5 * 1024 * 1024;
+}
+
+export function getUserCloudQuotaBytes(user: StoredUser, isOwner: boolean): number {
+  if (isOwner || isNitroActive(user)) return 250 * 1024 * 1024;
+  return 50 * 1024 * 1024;
 }
 
 export function isVerifiedOwnerAccount(db: DatabaseSchema, user: StoredUser): boolean {
@@ -993,7 +1202,59 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
     userTradingCards: Array.isArray(raw.userTradingCards) ? raw.userTradingCards : [],
     cardTrades: Array.isArray(raw.cardTrades) ? raw.cardTrades : [],
     cardTradeHistory: Array.isArray(raw.cardTradeHistory) ? raw.cardTradeHistory : [],
+    holoRooms: Array.isArray(raw.holoRooms) ? raw.holoRooms : [],
+    creatorProfiles: Array.isArray(raw.creatorProfiles) ? raw.creatorProfiles : [],
+    timelinePosts:
+      Array.isArray(raw.timelinePosts) && raw.timelinePosts.length > 0
+        ? raw.timelinePosts
+        : DEFAULT_NEWSROOM_POSTS.map((p) => ({ ...p })),
+    qaQuestions: Array.isArray(raw.qaQuestions) ? raw.qaQuestions : [],
+    standalonePolls: Array.isArray(raw.standalonePolls) ? raw.standalonePolls : [],
+    tournaments: Array.isArray(raw.tournaments) ? raw.tournaments : [],
+    arcadeScores: Array.isArray(raw.arcadeScores) ? raw.arcadeScores : [],
+    watchParties: Array.isArray(raw.watchParties) ? raw.watchParties : [],
+    clans: Array.isArray(raw.clans) ? raw.clans : [],
+    missionProgressByUser:
+      raw.missionProgressByUser && typeof raw.missionProgressByUser === 'object'
+        ? raw.missionProgressByUser
+        : {},
+    aiMeetingNotes: Array.isArray(raw.aiMeetingNotes) ? raw.aiMeetingNotes : [],
+    aiBots: Array.isArray(raw.aiBots) ? raw.aiBots : [],
+    auctions: Array.isArray(raw.auctions) ? raw.auctions : [],
+    miniApps:
+      Array.isArray(raw.miniApps) && raw.miniApps.length > 0
+        ? raw.miniApps
+        : DEFAULT_MINI_APPS.map((m) => ({ ...m })),
+    giftTransactions: Array.isArray(raw.giftTransactions) ? raw.giftTransactions : [],
+    collabWorkspaces: Array.isArray(raw.collabWorkspaces) ? raw.collabWorkspaces : [],
+    cloudFiles: Array.isArray(raw.cloudFiles) ? raw.cloudFiles : [],
+    calendarEvents: Array.isArray(raw.calendarEvents) ? raw.calendarEvents : [],
+    devApiKeys: Array.isArray(raw.devApiKeys) ? raw.devApiKeys : [],
+    privateGroups: Array.isArray(raw.privateGroups) ? raw.privateGroups : [],
+    pushSubscriptions: Array.isArray(raw.pushSubscriptions) ? raw.pushSubscriptions : [],
+    uiPrefsByUser:
+      raw.uiPrefsByUser && typeof raw.uiPrefsByUser === 'object' ? raw.uiPrefsByUser : {},
+    platformConfig:
+      raw.platformConfig && typeof raw.platformConfig === 'object'
+        ? {
+            ...createDefaultPlatformConfig(),
+            ...raw.platformConfig,
+            featureFlags: {
+              ...createDefaultPlatformConfig().featureFlags,
+              ...(raw.platformConfig.featureFlags || {}),
+            },
+          }
+        : createDefaultPlatformConfig(),
+    systemErrorLogs: Array.isArray(raw.systemErrorLogs) ? raw.systemErrorLogs : [],
   };
+
+  // Ensure built-in Mini Apps exist without overwriting custom statuses/installs
+  const existingMiniIds = new Set(db.miniApps.map((m) => m.id));
+  for (const app of DEFAULT_MINI_APPS) {
+    if (!existingMiniIds.has(app.id)) {
+      db.miniApps.push({ ...app });
+    }
+  }
 
   // Ensure all default ranks exist
   const existingRankIds = new Set(db.ranks.map((r) => r.id));

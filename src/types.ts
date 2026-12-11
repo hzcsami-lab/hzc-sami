@@ -2,8 +2,23 @@ export type PresenceStatus = 'online' | 'idle' | 'dnd' | 'offline';
 
 export type WorkspaceSpace =
   | 'home'
-  | 'discover'
+  | 'messages'
+  | 'friends'
+  | 'communities'
   | 'universe'
+  | 'gaming'
+  | 'ai_studio'
+  | 'creator_studio'
+  | 'marketplace'
+  | 'wallet'
+  | 'cloud'
+  | 'events'
+  | 'mini_apps'
+  | 'notifications'
+  | 'settings'
+  | 'owner'
+  // Legacy / deep-link aliases preserved
+  | 'discover'
   | 'constellation'
   | 'capsules'
   | 'cards'
@@ -12,9 +27,7 @@ export type WorkspaceSpace =
   | 'hub'
   | 'store'
   | 'topup'
-  | 'wallet'
   | 'support'
-  | 'owner'
   | string;
 
 export type PlatformRole = 'platform_owner' | 'moderator' | 'member';
@@ -915,7 +928,8 @@ export interface AuditLogRecord {
     | 'emergency'
     | 'balance'
     | 'universe'
-    | 'trading_card';
+    | 'trading_card'
+    | 'system';
   targetId: string;
   targetLabel: string;
   details: string;
@@ -969,6 +983,8 @@ export interface WorkspaceSnapshot {
   notificationPrefs: NotificationPrefs;
   unreadCounts: Record<string, number>;
   voiceOccupancy: Record<string, string[]>;
+  uiPrefs?: UserUiPreferences;
+  platformConfig?: PlatformConfigState;
 }
 
 export type WsServerEvent =
@@ -1317,3 +1333,437 @@ export interface CardTradeHistoryRecord {
   requestedCards: { userCardId: string; cardId: string; title: string; rarity: TradingCardRarity; serialNumber: number }[];
   completedAt: string;
 }
+
+// =========================================================================
+// ULTIMATE ALL-IN-ONE ECOSYSTEM TYPES (MODULES 1–35 + INFRA + GOVERNANCE)
+// =========================================================================
+export type ThemeMode = 'dark' | 'light';
+
+export type EcosystemNavSectionId =
+  | 'home'
+  | 'messages'
+  | 'friends'
+  | 'communities'
+  | 'universe'
+  | 'gaming'
+  | 'ai_studio'
+  | 'creator_studio'
+  | 'marketplace'
+  | 'wallet'
+  | 'cloud'
+  | 'events'
+  | 'mini_apps'
+  | 'notifications'
+  | 'settings'
+  | 'owner';
+
+export interface HomeWidgetConfig {
+  showWelcome: boolean;
+  showQuickActions: boolean;
+  showFriendRequests: boolean;
+  showRecentChats: boolean;
+  showRecommendations: boolean;
+  showLifeSummary: boolean;
+}
+
+export interface UserUiPreferences {
+  themeMode: ThemeMode;
+  homeWidgets: HomeWidgetConfig;
+  osWidgetIds: string[];
+  interests: string[];
+}
+
+export interface PlatformFeatureFlags {
+  holoRooms: boolean;
+  tournaments: boolean;
+  arcade: boolean;
+  watchParty: boolean;
+  aiStudio: boolean;
+  aiBots: boolean;
+  auctions: boolean;
+  miniApps: boolean;
+  cloudDrive: boolean;
+  creatorStudio: boolean;
+  newsroom: boolean;
+  familyGroups: boolean;
+  developerHub: boolean;
+}
+
+export interface PlatformConfigState {
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  featureFlags: PlatformFeatureFlags;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface SystemErrorLogRecord {
+  id: string;
+  timestamp: string;
+  source: string;
+  path: string;
+  statusCode: number;
+  message: string;
+  userId?: string;
+}
+
+// (1) Holo Room
+export interface HoloRoomRecord {
+  id: string;
+  title: string;
+  description: string;
+  hostId: string;
+  hostUsername: string;
+  visibility: 'public' | 'private';
+  inviteCode: string;
+  serverId?: string | null;
+  channelId?: string | null;
+  activeActivity: 'chill' | 'watch' | 'study' | 'music' | 'gaming';
+  mediaUrl?: string | null;
+  participantIds: string[];
+  messages: Array<{ id: string; userId: string; username: string; content: string; createdAt: string }>;
+  createdAt: string;
+}
+
+// (3) Creator Studio
+export interface CreatorPortfolioItem {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  mediaUrl?: string | null;
+  externalUrl?: string | null;
+  likes: string[];
+  createdAt: string;
+}
+
+export interface CreatorProfileRecord {
+  userId: string;
+  slug: string;
+  displayName: string;
+  headline: string;
+  themeColor: string;
+  bannerUrl?: string | null;
+  portfolio: CreatorPortfolioItem[];
+  followerIds: string[];
+  viewsCount: number;
+  updatedAt: string;
+}
+
+// (5) Community Timeline & (32) NEXORA Newsroom
+export interface TimelinePostRecord {
+  id: string;
+  authorId: string;
+  authorUsername: string;
+  authorAvatarUrl: string;
+  scope: 'community' | 'newsroom' | 'creator';
+  serverId?: string | null;
+  title: string;
+  body: string;
+  category: string;
+  imageUrl?: string | null;
+  likedByIds: string[];
+  comments: Array<{ id: string; userId: string; username: string; text: string; createdAt: string }>;
+  pinned?: boolean;
+  createdAt: string;
+}
+
+// (6) Q&A Arena
+export interface QaAnswerRecord {
+  id: string;
+  authorId: string;
+  authorUsername: string;
+  body: string;
+  upvoterIds: string[];
+  isAccepted: boolean;
+  createdAt: string;
+}
+
+export interface QaQuestionRecord {
+  id: string;
+  authorId: string;
+  authorUsername: string;
+  title: string;
+  body: string;
+  topic: string;
+  upvoterIds: string[];
+  answers: QaAnswerRecord[];
+  solvedAnswerId: string | null;
+  createdAt: string;
+}
+
+// (34) Poll Arena
+export interface StandalonePollRecord {
+  id: string;
+  creatorId: string;
+  creatorUsername: string;
+  question: string;
+  category: string;
+  multiSelect: boolean;
+  options: Array<{ id: string; text: string; voterIds: string[] }>;
+  endsAt: string | null;
+  closed: boolean;
+  createdAt: string;
+}
+
+// (7) Tournament System
+export interface TournamentMatch {
+  id: string;
+  round: number;
+  matchNumber: number;
+  playerAId: string | null;
+  playerBId: string | null;
+  playerAName: string;
+  playerBName: string;
+  winnerId: string | null;
+  scoreText: string;
+}
+
+export interface TournamentRecord {
+  id: string;
+  title: string;
+  game: string;
+  description: string;
+  format: 'solo' | 'team';
+  maxParticipants: number;
+  entryFeeBdt: number;
+  prizePoolBdt: number;
+  startsAt: string;
+  creatorId: string;
+  creatorUsername: string;
+  participants: Array<{ userId: string; username: string; teamName?: string; joinedAt: string }>;
+  matches: TournamentMatch[];
+  status: 'registration' | 'live' | 'completed' | 'cancelled';
+  winnerUserId: string | null;
+  winnerUsername: string | null;
+  createdAt: string;
+}
+
+// (8) NEXORA Arcade
+export interface ArcadeScoreRecord {
+  id: string;
+  gameId: 'memory_match' | 'reaction_duel' | 'trivia_rush' | 'tic_tac_nexus';
+  userId: string;
+  username: string;
+  score: number;
+  won: boolean;
+  durationMs: number;
+  createdAt: string;
+}
+
+// (9) Watch Party
+export interface WatchPartyRecord {
+  id: string;
+  title: string;
+  hostId: string;
+  hostUsername: string;
+  mediaUrl: string;
+  mediaKind: 'youtube' | 'mp4';
+  playbackState: 'playing' | 'paused';
+  positionSec: number;
+  lastSyncedAt: string;
+  visibility: 'public' | 'friends';
+  participantIds: string[];
+  chatMessages: Array<{ id: string; userId: string; username: string; content: string; createdAt: string }>;
+  createdAt: string;
+}
+
+// (11) Clan System
+export interface ClanRecord {
+  id: string;
+  name: string;
+  tag: string;
+  description: string;
+  badgeColor: string;
+  leaderId: string;
+  officerIds: string[];
+  memberIds: string[];
+  xpTotal: number;
+  wins: number;
+  createdAt: string;
+}
+
+// (12) Mission Center & (30) Daily Mystery
+export interface UserMissionProgress {
+  claimedMissionIds: string[];
+  lastResetDate: string;
+  lastWeeklyReset: string;
+  arcadeWinsToday: number;
+  mysterySolvedDate: string | null;
+}
+
+// (14) AI Meeting Notes
+export interface AiMeetingNoteRecord {
+  id: string;
+  creatorId: string;
+  title: string;
+  participants: Array<{ userId: string; username: string; consented: boolean }>;
+  transcript: string;
+  summary: string;
+  actionItems: string[];
+  createdAt: string;
+}
+
+// (15) AI Bot Builder
+export interface UserAiBotRecord {
+  id: string;
+  ownerId: string;
+  ownerUsername: string;
+  name: string;
+  serverId: string;
+  triggerType: 'prefix' | 'keyword' | 'welcome';
+  triggerValue: string;
+  responseTemplate: string;
+  useAiEnhance: boolean;
+  enabled: boolean;
+  triggerCount: number;
+  createdAt: string;
+}
+
+// (19) Auction House
+export interface AuctionBidRecord {
+  id: string;
+  bidderId: string;
+  bidderUsername: string;
+  amountBdt: number;
+  createdAt: string;
+}
+
+export interface AuctionRecord {
+  id: string;
+  sellerId: string;
+  sellerUsername: string;
+  title: string;
+  description: string;
+  itemCategory: string;
+  startingBidBdt: number;
+  currentBidBdt: number;
+  highestBidderId: string | null;
+  highestBidderUsername: string | null;
+  bids: AuctionBidRecord[];
+  endsAt: string;
+  status: 'active' | 'settled' | 'cancelled';
+  createdAt: string;
+}
+
+// (20) Mini App Store
+export interface MiniAppRecord {
+  id: string;
+  developerId: string;
+  developerUsername: string;
+  name: string;
+  tagline: string;
+  description: string;
+  category: 'Productivity' | 'Gaming' | 'Study' | 'Utilities' | 'Community';
+  launchMode: 'builtin_tool' | 'external_https';
+  launchUrl?: string | null;
+  builtinKey?: 'pomodoro' | 'markdown_pad' | 'budget_calc' | 'unit_conv';
+  permissions: string[];
+  status: 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED';
+  rejectReason?: string;
+  installCount: number;
+  createdAt: string;
+}
+
+// (24) Gift Center
+export interface GiftTransactionRecord {
+  id: string;
+  senderId: string;
+  senderUsername: string;
+  recipientId: string;
+  recipientUsername: string;
+  giftTitle: string;
+  giftType: 'decoration' | 'wallet_credit' | 'nitro_voucher';
+  itemId?: string | null;
+  amountBdt: number;
+  message: string;
+  createdAt: string;
+}
+
+// (25) Collab Workspace
+export interface CollabTaskRecord {
+  id: string;
+  title: string;
+  status: 'todo' | 'in_progress' | 'done';
+  assigneeId?: string | null;
+  assigneeUsername?: string | null;
+  dueDate?: string | null;
+}
+
+export interface CollabWorkspaceRecord {
+  id: string;
+  title: string;
+  description: string;
+  ownerId: string;
+  memberIds: string[];
+  notesMarkdown: string;
+  tasks: CollabTaskRecord[];
+  linkedCloudFileIds: string[];
+  updatedAt: string;
+  createdAt: string;
+}
+
+// (27) NEXORA Cloud Drive
+export interface CloudFileRecord {
+  id: string;
+  ownerId: string;
+  ownerUsername: string;
+  folderName: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  url: string;
+  shareMode: 'private' | 'friends' | 'specific_users';
+  sharedWithUserIds: string[];
+  createdAt: string;
+}
+
+// (28) Smart Calendar
+export interface CalendarEventRecord {
+  id: string;
+  ownerId: string;
+  groupId?: string | null;
+  title: string;
+  category: 'reminder' | 'meeting' | 'birthday' | 'event' | 'study';
+  startsAt: string;
+  notes: string;
+  createdAt: string;
+}
+
+// (31) Developer Hub
+export interface DeveloperApiKeyRecord {
+  id: string;
+  userId: string;
+  name: string;
+  prefix: string;
+  keyHash: string;
+  scopes: string[];
+  webhookUrl?: string | null;
+  active: boolean;
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+// (33) Family & Private Groups
+export interface PrivateGroupRecord {
+  id: string;
+  name: string;
+  kind: 'family' | 'study_circle' | 'private_squad';
+  description: string;
+  ownerId: string;
+  adminIds: string[];
+  memberIds: string[];
+  isDiscoverable: boolean;
+  createdAt: string;
+}
+
+// Push Notifications
+export interface PushSubscriptionRecord {
+  id: string;
+  userId: string;
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  userAgent: string;
+  createdAt: string;
+}
+

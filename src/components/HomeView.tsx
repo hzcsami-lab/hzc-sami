@@ -28,9 +28,11 @@ import type {
   RankDefinition,
   ServerRecord,
   StoreProductRecord,
+  UserUiPreferences,
   WorkspaceSpace,
 } from '../types';
 import { api } from '../lib/api';
+import { ecosystemApi } from '../lib/ecosystemApi';
 import { Avatar, NameText, RankBadges } from './Avatar';
 import { DecorationBadgeChip, ProfileBackgroundLayer, ProfileEffectOverlay } from './DecorationRenderer';
 
@@ -44,6 +46,8 @@ interface HomeViewProps {
   ranks: RankDefinition[];
   unreadCounts: Record<string, number>;
   catalogMap?: Map<string, StoreProductRecord>;
+  uiPrefs?: UserUiPreferences;
+  onUiPrefsUpdated?: (prefs: UserUiPreferences) => void;
   onOpenMobileNav?: () => void;
   onNavigateSpace: (space: WorkspaceSpace) => void;
   onOpenFriendsPage: () => void;
@@ -71,6 +75,8 @@ export function HomeView({
   ranks,
   unreadCounts,
   catalogMap,
+  uiPrefs,
+  onUiPrefsUpdated,
   onOpenMobileNav,
   onNavigateSpace,
   onOpenFriendsPage,
@@ -84,10 +90,30 @@ export function HomeView({
   onSelectUser,
 }: HomeViewProps) {
   const [showAddForm, setShowAddForm] = useState(true);
+  const [showCustomize, setShowCustomize] = useState(false);
   const [identifier, setIdentifier] = useState('');
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const widgets = uiPrefs?.homeWidgets || {
+    showWelcome: true,
+    showQuickActions: true,
+    showFriendRequests: true,
+    showRecentChats: true,
+    showRecommendations: true,
+    showLifeSummary: true,
+  };
+
+  async function toggleWidget(key: keyof typeof widgets) {
+    const nextWidgets = { ...widgets, [key]: !widgets[key] };
+    try {
+      const res = await ecosystemApi.updatePreferences({ homeWidgets: nextWidgets });
+      onUiPrefsUpdated?.(res.preferences);
+    } catch {
+      // ignore if offline
+    }
+  }
 
   const acceptedFriends = useMemo(
     () => friendships.filter((f) => f.status === 'accepted'),
@@ -224,6 +250,13 @@ export function HomeView({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => setShowCustomize((v) => !v)}
+            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#212329] border border-white/10 hover:border-white/25 text-zinc-200 text-xs font-medium cursor-pointer whitespace-nowrap"
+          >
+            Widgets
+          </button>
+          <button
+            type="button"
             onClick={() => setShowAddForm((v) => !v)}
             className="min-h-[38px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#6D5DF6] to-[#3B82F6] hover:brightness-110 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
@@ -246,6 +279,31 @@ export function HomeView({
 
       {/* Scrollable Content */}
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+        {showCustomize && (
+          <div className="p-4 rounded-2xl bg-[#16171B] border border-[#6D5DF6]/35 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-white mr-2">Home Widgets:</span>
+            {([
+              ['showQuickActions', 'Ecosystem Launchpad'],
+              ['showLifeSummary', 'Stats Strip'],
+              ['showRecentChats', 'Recent Chats'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => void toggleWidget(key)}
+                className={`px-3 py-1.5 rounded-lg border cursor-pointer ${
+                  widgets[key]
+                    ? 'bg-[#6D5DF6] border-transparent text-white'
+                    : 'bg-[#111214] border-white/10 text-zinc-400'
+                }`}
+              >
+                {widgets[key] ? '✓ ' : '+ '}
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Welcome Banner */}
         <section className="rounded-2xl bg-gradient-to-br from-[#191B24] via-[#171923] to-[#131620] border border-white/[0.08] p-4 sm:p-6 relative overflow-hidden">
           <ProfileBackgroundLayer
@@ -804,28 +862,56 @@ export function HomeView({
                 onClick={() => onNavigateSpace('universe')}
                 className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-violet-300 font-medium cursor-pointer"
               >
-                <span>🪐 Universe</span>
+                <span>Universe</span>
               </button>
               <button
                 type="button"
-                onClick={() => onNavigateSpace('constellation')}
+                onClick={() => onNavigateSpace('gaming')}
                 className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-cyan-300 font-medium cursor-pointer"
               >
-                <span>✨ Constellation</span>
+                <span>Gaming & Arcade</span>
               </button>
               <button
                 type="button"
-                onClick={() => onNavigateSpace('capsules')}
+                onClick={() => onNavigateSpace('ai_studio')}
                 className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-indigo-300 font-medium cursor-pointer"
               >
-                <span>⏳ Capsules</span>
+                <span>AI Studio</span>
               </button>
               <button
                 type="button"
-                onClick={() => onNavigateSpace('cards')}
+                onClick={() => onNavigateSpace('creator_studio')}
                 className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-amber-300 font-medium cursor-pointer"
               >
-                <span>🃏 Cards</span>
+                <span>Creator Studio</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateSpace('cloud')}
+                className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-emerald-300 font-medium cursor-pointer"
+              >
+                <span>Cloud Drive</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateSpace('mini_apps')}
+                className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-[#22D3EE] font-medium cursor-pointer"
+              >
+                <span>Mini Apps & OS</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateSpace('communities')}
+                className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-blue-300 font-medium cursor-pointer"
+              >
+                <span>Communities</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateSpace('settings')}
+                className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-zinc-200 font-medium cursor-pointer"
+              >
+                <span>Passport & Theme</span>
               </button>
             </div>
           </section>

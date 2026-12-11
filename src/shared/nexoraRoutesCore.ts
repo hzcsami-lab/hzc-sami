@@ -15,10 +15,13 @@ import type {
   UserReportRecord,
 } from '../types.ts';
 import {
+  ALL_PREMIUM_FEATURES,
   checkAutoModKeywords,
   computeEffectiveEntitlements,
   computeLevelFromXp,
+  createDefaultPlatformConfig,
   DEFAULT_PRIVACY_SETTINGS,
+  DEFAULT_UI_PREFS,
   findEffectiveStoreProduct,
   formatNexoraId,
   getUserMaxUploadBytes,
@@ -41,11 +44,13 @@ import {
   authenticateRequest,
   buildPublicUsersForWorkspace,
   CALL_STORE,
+  checkMaintenanceGate,
   createUserNotification,
   getAccessibleServerIds,
   getTargetRecipientIds,
   GLOBAL_RATE_LIMITER,
   grantXpServerSide,
+  isFeatureEnabled,
   jsonRes,
   newId,
   processDueScheduledAndTempItems,
@@ -497,6 +502,9 @@ export async function handleCoreRoutes(
   onlineIds.add(currentUser.id);
   const isOwner = isVerifiedOwnerAccount(db, currentUser);
 
+  const maintenanceBlock = checkMaintenanceGate(req, db, currentUser);
+  if (maintenanceBlock) return maintenanceBlock;
+
   if (pathname === '/api/auth/me' && method === 'GET') {
     return jsonRes(200, { user: toPublicUser(db, currentUser, onlineIds, true) });
   }
@@ -881,11 +889,13 @@ export async function handleCoreRoutes(
       notificationPrefs,
       unreadCounts,
       voiceOccupancy,
+      uiPrefs: db.uiPrefsByUser[currentUser.id] || DEFAULT_UI_PREFS,
+      platformConfig: db.platformConfig || createDefaultPlatformConfig(),
     });
   }
 
-  // Calls & WebRTC ICE Config
-  if (pathname === '/api/calls/config' && method === 'GET') {
+  // Calls & WebRTC ICE Config (/api/calls/config and /api/webrtc/ice-servers)
+  if ((pathname === '/api/calls/config' || pathname === '/api/webrtc/ice-servers') && method === 'GET') {
     const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
       { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
     ];
@@ -899,7 +909,11 @@ export async function handleCoreRoutes(
         ...(turnCredential ? { credential: turnCredential } : {}),
       });
     }
-    return jsonRes(200, { iceServers, turnConfigured: turnUrls.length > 0 });
+    return jsonRes(200, {
+      iceServers,
+      turnConfigured: turnUrls.length > 0,
+      turnStatus: turnUrls.length > 0 ? 'CONFIGURED' : 'NOT CONFIGURED (STUN-only P2P)',
+    });
   }
 
   if (pathname === '/api/calls/history' && method === 'GET') {
@@ -1416,6 +1430,64 @@ export async function handleCoreRoutes(
         message,
         serverId: access.server?.id,
       });
+
+      // Execute enabled AI Bots bound to this server on matching triggers
+      if (targetType === 'channel' && access.server && content && isFeatureEnabled(db, 'aiBots')) {
+        const lowerContent = content.toLowerCase();
+        const matchingBots = (db.aiBots || []).filter(
+          (b) =>
+            b.enabled &&
+            b.serverId === access.server!.id &&
+            ((b.triggerType === 'prefix' && lowerContent.startsWith(b.triggerValue.toLowerCase())) ||
+              (b.triggerType === 'keyword' &&
+                b.triggerValue.trim().length > 0 &&
+                lowerContent.includes(b.triggerValue.trim().toLowerCase())))
+        );
+        for (const bot of matchingBots.slice(0, 2)) {
+          let botReply = bot.responseTemplate
+            .replace(/\{user\}/gi, currentUser.username)
+            .replace(/\{server\}/gi, access.server.name);
+          if (bot.useAiEnhance) {
+            try {
+              const aiAns = await adapter.generateAiText(
+                `You are "${bot.name}", a helpful community automation bot in "${access.server.name}". Keep replies under 350 characters.`,
+                `Base response: ${botReply}\nUser ${currentUser.username} wrote: ${content}`
+              );
+              if (aiAns && aiAns.trim()) botReply = aiAns.trim().slice(0, 600);
+            } catch {
+              // fall back to template cleanly
+            }
+          }
+          bot.triggerCount = (bot.triggerCount || 0) + 1;
+          const botMsg: MessageRecord = {
+            id: newId('msg'),
+            targetType: 'channel',
+            targetId,
+            authorId: bot.ownerId,
+            content: `🤖 [${bot.name}] ${botReply}`,
+            imageUrl: null,
+            replyTo: {
+              id: message.id,
+              authorId: currentUser.id,
+              authorUsername: currentUser.username,
+              content: content.slice(0, 100),
+              hasImage: false,
+            },
+            reactions: [],
+            seenBy: [],
+            editedAt: null,
+            createdAt: new Date().toISOString(),
+          };
+          db.messages.push(botMsg);
+          await adapter.saveDb(db);
+          adapter.broadcastToUsers(recipients, {
+            type: 'message:created',
+            message: botMsg,
+            serverId: access.server.id,
+          });
+        }
+      }
+
       return jsonRes(201, { message });
     }
   }

@@ -226,7 +226,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type') && options.body) {
@@ -278,6 +278,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   return (data ?? {}) as T;
 }
+
+const request = apiRequest;
 
 export function readFileAsDataUrl(file: File, maxMb = 12): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -931,6 +933,8 @@ export const api = {
     messages: Array<MessageRecord & { authorUsername: string; authorAvatarUrl: string; contextLabel: string; serverId?: string }>;
     users: PublicUser[];
     servers: Array<{ id: string; name: string; iconUrl: string | null; iconColor: string; visibility: ServerVisibility; memberCount: number; isMember: boolean }>;
+    cloudFiles?: Array<{ id: string; fileName: string; folderName: string; ownerUsername: string; url: string; sizeBytes: number }>;
+    events?: CommunityEventRecord[];
   }> {
     const sp = new URLSearchParams();
     if (params.q?.trim()) sp.set('q', params.q.trim());

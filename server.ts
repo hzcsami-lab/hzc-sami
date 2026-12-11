@@ -15,13 +15,16 @@ import {
 } from './src/shared/nexoraCore.ts';
 import { handleCoreRoutes } from './src/shared/nexoraRoutesCore.ts';
 import { handleCommunityRoutes } from './src/shared/nexoraRoutesCommunity.ts';
+import { handleEcosystemRoutes } from './src/shared/nexoraRoutesEcosystem.ts';
 import { handleExtendedRoutes } from './src/shared/nexoraRoutesExtended.ts';
+import { handleInfraRoutes } from './src/shared/nexoraRoutesInfra.ts';
 import { handleTopupRoutes } from './src/shared/nexoraRoutesTopup.ts';
 import { handleVirtualRoutes } from './src/shared/nexoraRoutesVirtual.ts';
 import {
   handleUserDisconnect,
   handleWebSocketMessage,
   processDueScheduledAndTempItems,
+  recordSystemError,
   type NexoraRequest,
   type NexoraResponse,
   type NexoraRuntimeAdapter,
@@ -263,16 +266,21 @@ const runtimeAdapter: NexoraRuntimeAdapter = {
   generateAiText: async (systemPrompt: string, userPrompt: string) => {
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: userPrompt,
-      config: { systemInstruction: systemPrompt },
-    });
-    return response.text || '';
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: userPrompt,
+        config: { systemInstruction: systemPrompt },
+      });
+      return response.text || '';
+    } catch (err) {
+      console.warn('Gemini generateAiText upstream error:', err instanceof Error ? err.message : String(err));
+      return null;
+    }
   },
 };
 
@@ -392,9 +400,20 @@ async function startServer() {
         sendNexoraResponse(req, res, virtualOut);
         return;
       }
+      const ecoOut = await handleEcosystemRoutes(nReq, runtimeAdapter);
+      if (ecoOut) {
+        sendNexoraResponse(req, res, ecoOut);
+        return;
+      }
+      const infraOut = await handleInfraRoutes(nReq, runtimeAdapter);
+      if (infraOut) {
+        sendNexoraResponse(req, res, infraOut);
+        return;
+      }
       res.status(404).json({ error: `API endpoint not found (${nReq.method} ${nReq.pathname}).` });
     } catch (err) {
       console.error('API error:', err);
+      recordSystemError(db, 'express', req.originalUrl || req.url, 500, err instanceof Error ? err.message : 'Unknown error');
       res.status(500).json({ error: 'Internal server error processing request.' });
     }
   });

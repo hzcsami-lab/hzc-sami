@@ -6,13 +6,16 @@ import {
 } from './shared/nexoraCore.ts';
 import { handleCommunityRoutes } from './shared/nexoraRoutesCommunity.ts';
 import { handleCoreRoutes } from './shared/nexoraRoutesCore.ts';
+import { handleEcosystemRoutes } from './shared/nexoraRoutesEcosystem.ts';
 import { handleExtendedRoutes } from './shared/nexoraRoutesExtended.ts';
+import { handleInfraRoutes } from './shared/nexoraRoutesInfra.ts';
 import { handleTopupRoutes } from './shared/nexoraRoutesTopup.ts';
 import { handleVirtualRoutes } from './shared/nexoraRoutesVirtual.ts';
 import {
   handleUserDisconnect,
   handleWebSocketMessage,
   processDueScheduledAndTempItems,
+  recordSystemError,
   type NexoraRequest,
   type NexoraRuntimeAdapter,
 } from './shared/nexoraRuntime.ts';
@@ -76,6 +79,10 @@ export interface WorkerEnv {
   TOPUP_SUPPLIER_API_URL?: string;
   TOPUP_SUPPLIER_PARTNER_ID?: string;
   TOPUP_UID_LOOKUP_URL?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+  FCM_SERVER_KEY?: string;
 }
 
 declare const WebSocketPair: {
@@ -434,23 +441,27 @@ export class NexoraStoreDO {
       generateAiText: async (systemPrompt, userPrompt) => {
         const apiKey = (this.env.GEMINI_API_KEY || '').trim();
         if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'User-Agent': 'aistudio-build',
-          },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          }),
-        });
-        if (!res.ok) return null;
-        const json = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        return json.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': 'aistudio-build',
+            },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            }),
+          });
+          if (!res.ok) return null;
+          const json = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          return json.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+        } catch {
+          return null;
+        }
       },
     };
   }
@@ -608,18 +619,18 @@ export class NexoraStoreDO {
     };
 
     const adapter = this.createAdapter();
-    let out = await handleCoreRoutes(nReq, adapter);
-    if (!out) {
-      out = await handleCommunityRoutes(nReq, adapter);
-    }
-    if (!out) {
-      out = await handleExtendedRoutes(nReq, adapter);
-    }
-    if (!out) {
-      out = await handleTopupRoutes(nReq, adapter);
-    }
-    if (!out) {
-      out = await handleVirtualRoutes(nReq, adapter);
+    let out = null;
+    try {
+      out = await handleCoreRoutes(nReq, adapter);
+      if (!out) out = await handleCommunityRoutes(nReq, adapter);
+      if (!out) out = await handleExtendedRoutes(nReq, adapter);
+      if (!out) out = await handleTopupRoutes(nReq, adapter);
+      if (!out) out = await handleVirtualRoutes(nReq, adapter);
+      if (!out) out = await handleEcosystemRoutes(nReq, adapter);
+      if (!out) out = await handleInfraRoutes(nReq, adapter);
+    } catch (err) {
+      recordSystemError(this.db!, 'worker', pathname, 500, err instanceof Error ? err.message : 'Worker error');
+      return Response.json({ error: 'Internal Worker error processing request.' }, { status: 500 });
     }
 
     // Ensure DO alarm checks upcoming scheduled messages & locked memory capsules

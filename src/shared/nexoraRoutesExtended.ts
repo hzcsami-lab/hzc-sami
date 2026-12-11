@@ -1413,7 +1413,36 @@ export async function handleExtendedRoutes(
           }))
       : [];
 
-    return jsonRes(200, { messages, users, servers });
+    const cloudFiles = q
+      ? (db.cloudFiles || [])
+          .filter((f) => {
+            if (f.ownerId === currentUser.id) return f.fileName.toLowerCase().includes(q) || f.folderName.toLowerCase().includes(q);
+            if (blocked.has(f.ownerId) || (db.userBlocks[f.ownerId] || []).includes(currentUser.id)) return false;
+            const isFriend = db.friendships.some(
+              (fr) =>
+                fr.status === 'accepted' &&
+                ((fr.requesterId === currentUser.id && fr.recipientId === f.ownerId) ||
+                  (fr.requesterId === f.ownerId && fr.recipientId === currentUser.id))
+            );
+            const shared =
+              (f.shareMode === 'friends' && isFriend) ||
+              (f.shareMode === 'specific_users' && f.sharedWithUserIds.includes(currentUser.id));
+            return shared && (f.fileName.toLowerCase().includes(q) || f.folderName.toLowerCase().includes(q));
+          })
+          .slice(0, 15)
+      : [];
+
+    const events = q
+      ? (db.events || [])
+          .filter(
+            (ev) =>
+              (!ev.serverId || myServerIds.has(ev.serverId)) &&
+              (ev.title.toLowerCase().includes(q) || ev.description.toLowerCase().includes(q))
+          )
+          .slice(0, 10)
+      : [];
+
+    return jsonRes(200, { messages, users, servers, cloudFiles, events });
   }
 
   // =========================================================================

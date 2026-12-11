@@ -9,14 +9,40 @@
     --nexora-purple: #6D5DF6;
     --nexora-blue: #3B82F6;
     --nexora-cyan: #06B6D4;
+
+    /* Light Mode Palette */
+    --nx-canvas: #F3F5FA;
+    --nx-rail: #E9ECF5;
+    --nx-sidebar: #FFFFFF;
+    --nx-surface: #FFFFFF;
+    --nx-elevated: #F1F4FB;
+    --nx-border: rgba(15, 23, 42, 0.11);
+    --nx-text: #0F172A;
+    --nx-muted: #5B6477;
+    --nx-input: #F8FAFC;
+    --nx-scrollbar: rgba(15, 23, 42, 0.18);
+  }
+
+  .dark {
+    /* Obsidian Dark Mode Palette */
+    --nx-canvas: #111214;
+    --nx-rail: #101114;
+    --nx-sidebar: #141519;
+    --nx-surface: #18191D;
+    --nx-elevated: #20222A;
+    --nx-border: rgba(255, 255, 255, 0.08);
+    --nx-text: #F2F3F5;
+    --nx-muted: #9CA3AF;
+    --nx-input: #1E1F24;
+    --nx-scrollbar: rgba(255, 255, 255, 0.12);
   }
 
   html,
   body,
   #root {
     height: 100%;
-    background-color: #111214;
-    color: #F2F3F5;
+    background-color: var(--nx-canvas);
+    color: var(--nx-text);
     font-family: var(--font-sans);
     letter-spacing: 0.005em;
   }
@@ -31,7 +57,67 @@
   }
 }
 
-/* Custom sleek dark scrollbars */
+.nx-bg-canvas { background-color: var(--nx-canvas); }
+.nx-bg-rail { background-color: var(--nx-rail); }
+.nx-bg-sidebar { background-color: var(--nx-sidebar); }
+.nx-bg-surface { background-color: var(--nx-surface); }
+.nx-bg-elevated { background-color: var(--nx-elevated); }
+.nx-bg-input { background-color: var(--nx-input); }
+.nx-border { border-color: var(--nx-border); }
+.nx-text { color: var(--nx-text); }
+.nx-muted { color: var(--nx-muted); }
+
+/* Clean Light-Mode Compatibility for existing dark-styled utility panels */
+html:not(.dark) .nx-light-shell .bg-\[\#18191D\],
+html:not(.dark) .nx-light-shell .bg-\[\#141519\],
+html:not(.dark) .nx-light-shell .bg-\[\#111214\],
+html:not(.dark) .nx-light-shell .bg-\[\#1E1F24\],
+html:not(.dark) .nx-light-shell .bg-\[\#1F2026\],
+html:not(.dark) .nx-light-shell .bg-\[\#20222A\],
+html:not(.dark) .nx-light-shell .bg-\[\#101114\],
+html:not(.dark) .nx-light-shell .bg-\[\#121318\],
+html:not(.dark) .nx-light-shell .bg-\[\#0D0E12\] {
+  background-color: #FFFFFF;
+}
+
+html:not(.dark) .nx-light-shell .bg-\[\#18191D\]\/95,
+html:not(.dark) .nx-light-shell .bg-\[\#141519\]\/90,
+html:not(.dark) .nx-light-shell .bg-\[\#141519\]\/70,
+html:not(.dark) .nx-light-shell .bg-\[\#1E1F24\]\/80,
+html:not(.dark) .nx-light-shell .bg-\[\#23252C\],
+html:not(.dark) .nx-light-shell .bg-\[\#262830\] {
+  background-color: #EEF2F9;
+}
+
+html:not(.dark) .nx-light-shell .text-white:not(.bg-\[\#6D5DF6\]):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-blue-600):not(.bg-cyan-600):not(.bg-gradient-to-r *) {
+  color: #0F172A;
+}
+
+html:not(.dark) .nx-light-shell .bg-\[\#6D5DF6\] .text-white,
+html:not(.dark) .nx-light-shell button.bg-\[\#6D5DF6\],
+html:not(.dark) .nx-light-shell button.bg-emerald-600,
+html:not(.dark) .nx-light-shell button.bg-rose-600,
+html:not(.dark) .nx-light-shell [class*="from-\[\#6D5DF6\]"].text-white {
+  color: #FFFFFF;
+}
+
+html:not(.dark) .nx-light-shell .text-zinc-200,
+html:not(.dark) .nx-light-shell .text-zinc-300 {
+  color: #334155;
+}
+
+html:not(.dark) .nx-light-shell .text-zinc-400,
+html:not(.dark) .nx-light-shell .text-zinc-500 {
+  color: #64748B;
+}
+
+html:not(.dark) .nx-light-shell .border-white\/\[0\.06\],
+html:not(.dark) .nx-light-shell .border-white\/10,
+html:not(.dark) .nx-light-shell .border-white\/15 {
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+/* Custom sleek scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -42,12 +128,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--nx-scrollbar);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(109, 93, 246, 0.45);
 }
 
 @keyframes nexoraOrbit {
