@@ -40,6 +40,7 @@ import {
   getEffectiveStoreCatalog,
   hasServerPermission,
   isNitroActive,
+  isUsableGeminiKey,
   isVerifiedOwnerAccount,
   sanitizeHttpUrl,
   sanitizeSlug,
@@ -1405,7 +1406,7 @@ export async function handleCommunityRoutes(
   // =========================================================================
   if (pathname === '/api/ai/status' && method === 'GET') {
     const key = (adapter.getEnv('GEMINI_API_KEY') || '').trim();
-    const available = Boolean(key && key !== 'MY_GEMINI_API_KEY');
+    const available = isUsableGeminiKey(key);
     return jsonRes(200, { available, model: available ? 'gemini-4-hydrogen' : null });
   }
 

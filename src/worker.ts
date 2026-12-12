@@ -1,5 +1,6 @@
 import { verifyFirebaseIdToken } from './lib/firebaseVerify.ts';
 import {
+  isUsableGeminiKey,
   migrateDatabase,
   toPublicUser,
   type DatabaseSchema,
@@ -8,6 +9,7 @@ import { handleCommunityRoutes } from './shared/nexoraRoutesCommunity.ts';
 import { handleCoreRoutes } from './shared/nexoraRoutesCore.ts';
 import { handleEcosystemRoutes } from './shared/nexoraRoutesEcosystem.ts';
 import { handleExtendedRoutes } from './shared/nexoraRoutesExtended.ts';
+import { handleFeatureLabRoutes } from './shared/nexoraRoutesFeatureLab.ts';
 import { handleInfraRoutes } from './shared/nexoraRoutesInfra.ts';
 import { handleTopupRoutes } from './shared/nexoraRoutesTopup.ts';
 import { handleVirtualRoutes } from './shared/nexoraRoutesVirtual.ts';
@@ -440,7 +442,7 @@ export class NexoraStoreDO {
       },
       generateAiText: async (systemPrompt, userPrompt) => {
         const apiKey = (this.env.GEMINI_API_KEY || '').trim();
-        if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+        if (!isUsableGeminiKey(apiKey)) return null;
         try {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=${encodeURIComponent(apiKey)}`;
           const res = await fetch(url, {
@@ -628,6 +630,7 @@ export class NexoraStoreDO {
       if (!out) out = await handleVirtualRoutes(nReq, adapter);
       if (!out) out = await handleEcosystemRoutes(nReq, adapter);
       if (!out) out = await handleInfraRoutes(nReq, adapter);
+      if (!out) out = await handleFeatureLabRoutes(nReq, adapter);
     } catch (err) {
       recordSystemError(this.db!, 'worker', pathname, 500, err instanceof Error ? err.message : 'Worker error');
       return Response.json({ error: 'Internal Worker error processing request.' }, { status: 500 });

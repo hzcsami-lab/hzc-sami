@@ -17,6 +17,7 @@ export type WorkspaceSpace =
   | 'notifications'
   | 'settings'
   | 'owner'
+  | 'feature_lab'
   // Legacy / deep-link aliases preserved
   | 'discover'
   | 'constellation'
@@ -1766,4 +1767,115 @@ export interface PushSubscriptionRecord {
   userAgent: string;
   createdAt: string;
 }
+
+// NEXORA Feature Lab (1200+ Ideas, 60 Categories, Governance & Roadmap)
+export type FeatureLabDifficulty = 'Easy' | 'Medium' | 'Hard' | 'Advanced';
+export type FeatureLabTier = 'Free' | 'Premium';
+export type FeatureLabStatus =
+  | 'IDEA'
+  | 'PLANNED'
+  | 'APPROVED'
+  | 'IN DEVELOPMENT'
+  | 'TESTING'
+  | 'COMPLETED'
+  | 'NOT CONFIGURED'
+  | 'CANCELLED';
+
+export interface FeatureLabItem {
+  id: string;
+  categoryNumber: number;
+  category: string;
+  name: string;
+  shortDescription: string;
+  howItWorks: string;
+  userBenefit: string;
+  backendServices: string[];
+  databaseRequirements: string[];
+  difficulty: FeatureLabDifficulty;
+  priority: number;
+  phase: number;
+  tier: FeatureLabTier;
+  dependencies: string[];
+  externalApis: string[];
+  defaultStatus: FeatureLabStatus;
+  progressPct: number;
+  versionTag: string;
+}
+
+export interface FeatureLabOverride {
+  featureId: string;
+  status: FeatureLabStatus;
+  progressPct: number;
+  reviewNote?: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface FeatureLabRequestRecord {
+  id: string;
+  authorId: string;
+  authorUsername: string;
+  title: string;
+  category: string;
+  description: string;
+  howItWorks: string;
+  difficulty: FeatureLabDifficulty;
+  tier: FeatureLabTier;
+  status: FeatureLabStatus;
+  upvoteUserIds: string[];
+  similarFeatureIds: string[];
+  reviewNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FeatureLabHistoryEntry {
+  id: string;
+  featureId: string;
+  featureName: string;
+  versionTag: string;
+  fromStatus: FeatureLabStatus;
+  toStatus: FeatureLabStatus;
+  progressPct: number;
+  note: string;
+  actorUsername: string;
+  createdAt: string;
+}
+
+// NEXORA City & Avatar World + Automation Center
+export interface CityDistrictCheckInRecord {
+  id: string;
+  userId: string;
+  username: string;
+  districtId: string;
+  districtName: string;
+  moodNote: string;
+  checkedInAt: string;
+}
+
+export interface AvatarWorldState {
+  userId: string;
+  avatarStyle: 'cyber_knight' | 'nebula_mage' | 'neon_synth' | 'prism_voyager' | 'eclipse_pilot';
+  outfitColor: string;
+  accessory: string;
+  auraEffect: string;
+  homeDistrictId: string;
+  cityTagline: string;
+  visitsCount: number;
+  updatedAt: string;
+}
+
+export interface UserAutomationRuleRecord {
+  id: string;
+  userId: string;
+  name: string;
+  trigger: 'incoming_friend_request' | 'keyword_mention' | 'daily_checkin' | 'event_reminder' | 'nitro_expiry';
+  action: 'send_notification' | 'auto_reply_dm' | 'bookmark_item' | 'log_calendar';
+  pattern: string;
+  actionPayload: string;
+  enabled: boolean;
+  runsCount: number;
+  createdAt: string;
+}
+
 

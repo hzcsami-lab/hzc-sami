@@ -13,11 +13,13 @@ import {
   ShieldCheck,
   Smartphone,
   Sun,
+  Trash2,
+  Workflow,
 } from 'lucide-react';
 import { ecosystemApi } from '../lib/ecosystemApi';
 import { subscribeBrowserPush } from '../lib/pushClient';
 import { generateIdentityMatrix } from '../lib/qrCode';
-import type { ApkReleaseRecord, PublicUser, ThemeMode, UserUiPreferences } from '../types';
+import type { ApkReleaseRecord, PublicUser, ThemeMode, UserAutomationRuleRecord, UserUiPreferences } from '../types';
 import { Avatar, NameText } from './Avatar';
 import { DownloadAppView } from './DownloadAppView';
 import { SupportCenter } from './SupportCenter';
@@ -56,10 +58,22 @@ export function SettingsPassportView({
   const [pushNotice, setPushNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState(false);
 
+  const [automations, setAutomations] = useState<UserAutomationRuleRecord[]>([]);
+  const [autoName, setAutoName] = useState('');
+  const [autoTrigger, setAutoTrigger] = useState<UserAutomationRuleRecord['trigger']>('keyword_mention');
+  const [autoAction, setAutoAction] = useState<UserAutomationRuleRecord['action']>('send_notification');
+  const [autoPattern, setAutoPattern] = useState('');
+  const [autoPayload, setAutoPayload] = useState('');
+  const [autoBusy, setAutoBusy] = useState(false);
+
   const loadPushStatus = useCallback(async () => {
     try {
-      const cfg = await ecosystemApi.getPushConfig();
+      const [cfg, autoRes] = await Promise.all([
+        ecosystemApi.getPushConfig(),
+        ecosystemApi.getAutomations().catch(() => ({ rules: [] })),
+      ]);
       setPushConfig(cfg);
+      setAutomations(autoRes.rules || []);
     } catch {
       // ignore
     }
@@ -340,6 +354,139 @@ export function SettingsPassportView({
                   <span>{pushNotice}</span>
                 </div>
               )}
+            </section>
+
+            {/* Personal Automation Center */}
+            <section className="p-5 rounded-2xl bg-[#16171B] border border-white/[0.06] space-y-4">
+              <div>
+                <h2 className="font-display font-bold text-base text-white flex items-center gap-2">
+                  <Workflow className="w-4 h-4 text-[#A59BFF]" />
+                  <span>NEXORA Personal Automation Center</span>
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Create smart triggers and workflow actions synced across your account.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <input
+                  type="text"
+                  value={autoName}
+                  onChange={(e) => setAutoName(e.target.value)}
+                  placeholder="Rule name (e.g. Tournament Ping Alert)"
+                  className="min-h-[38px] px-3 rounded-xl bg-[#111214] border border-white/10 text-white"
+                />
+                <input
+                  type="text"
+                  value={autoPattern}
+                  onChange={(e) => setAutoPattern(e.target.value)}
+                  placeholder="Keyword or condition (optional)"
+                  className="min-h-[38px] px-3 rounded-xl bg-[#111214] border border-white/10 text-white"
+                />
+                <select
+                  value={autoTrigger}
+                  onChange={(e) => setAutoTrigger(e.target.value as UserAutomationRuleRecord['trigger'])}
+                  className="min-h-[38px] px-3 rounded-xl bg-[#111214] border border-white/10 text-white"
+                >
+                  <option value="keyword_mention">Trigger: Keyword Mention</option>
+                  <option value="incoming_friend_request">Trigger: Friend Request Received</option>
+                  <option value="daily_checkin">Trigger: Daily City Check-In</option>
+                  <option value="event_reminder">Trigger: Upcoming Event</option>
+                  <option value="nitro_expiry">Trigger: Nitro Renewal</option>
+                </select>
+                <select
+                  value={autoAction}
+                  onChange={(e) => setAutoAction(e.target.value as UserAutomationRuleRecord['action'])}
+                  className="min-h-[38px] px-3 rounded-xl bg-[#111214] border border-white/10 text-white"
+                >
+                  <option value="send_notification">Action: Send Priority Alert</option>
+                  <option value="auto_reply_dm">Action: Quick DM Auto-Reply</option>
+                  <option value="bookmark_item">Action: Auto-Bookmark Match</option>
+                  <option value="log_calendar">Action: Add Calendar Reminder</option>
+                </select>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2 text-xs">
+                <input
+                  type="text"
+                  value={autoPayload}
+                  onChange={(e) => setAutoPayload(e.target.value)}
+                  placeholder="Action message / reply text..."
+                  className="flex-1 min-h-[38px] px-3 rounded-xl bg-[#111214] border border-white/10 text-white"
+                />
+                <button
+                  type="button"
+                  disabled={autoBusy || autoName.trim().length < 2}
+                  onClick={async () => {
+                    setAutoBusy(true);
+                    try {
+                      const res = await ecosystemApi.createAutomation({
+                        name: autoName.trim(),
+                        trigger: autoTrigger,
+                        action: autoAction,
+                        pattern: autoPattern.trim(),
+                        actionPayload: autoPayload.trim(),
+                      });
+                      setAutomations((prev) => [res.rule, ...prev]);
+                      setAutoName('');
+                      setAutoPattern('');
+                      setAutoPayload('');
+                    } finally {
+                      setAutoBusy(false);
+                    }
+                  }}
+                  className="min-h-[38px] px-4 rounded-xl bg-gradient-to-r from-[#6D5DF6] to-[#3B82F6] text-white font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {autoBusy ? 'Adding...' : 'Create Rule'}
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {automations.length === 0 ? (
+                  <p className="text-xs text-zinc-500">No automation rules configured yet.</p>
+                ) : (
+                  automations.map((rule) => (
+                    <div
+                      key={rule.id}
+                      className="p-3 rounded-xl bg-[#111214] border border-white/[0.06] flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-white truncate">{rule.name}</div>
+                        <div className="text-[11px] text-zinc-400">
+                          {rule.trigger} → {rule.action}
+                          {rule.pattern ? ` · Match: "${rule.pattern}"` : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await ecosystemApi.updateAutomation(rule.id, { enabled: !rule.enabled });
+                            setAutomations((prev) => prev.map((x) => (x.id === rule.id ? res.rule : x)));
+                          }}
+                          className={`px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
+                            rule.enabled
+                              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                              : 'bg-[#16171B] border-white/10 text-zinc-400'
+                          }`}
+                        >
+                          {rule.enabled ? 'ON' : 'OFF'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await ecosystemApi.deleteAutomation(rule.id);
+                            setAutomations((prev) => prev.filter((x) => x.id !== rule.id));
+                          }}
+                          aria-label="Delete rule"
+                          className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </section>
           </div>
         </div>

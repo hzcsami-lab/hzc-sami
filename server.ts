@@ -9,6 +9,7 @@ import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { verifyFirebaseIdToken } from './src/lib/firebaseVerify.ts';
 import {
+  isUsableGeminiKey,
   migrateDatabase,
   toPublicUser,
   type DatabaseSchema,
@@ -17,6 +18,7 @@ import { handleCoreRoutes } from './src/shared/nexoraRoutesCore.ts';
 import { handleCommunityRoutes } from './src/shared/nexoraRoutesCommunity.ts';
 import { handleEcosystemRoutes } from './src/shared/nexoraRoutesEcosystem.ts';
 import { handleExtendedRoutes } from './src/shared/nexoraRoutesExtended.ts';
+import { handleFeatureLabRoutes } from './src/shared/nexoraRoutesFeatureLab.ts';
 import { handleInfraRoutes } from './src/shared/nexoraRoutesInfra.ts';
 import { handleTopupRoutes } from './src/shared/nexoraRoutesTopup.ts';
 import { handleVirtualRoutes } from './src/shared/nexoraRoutesVirtual.ts';
@@ -265,7 +267,7 @@ const runtimeAdapter: NexoraRuntimeAdapter = {
   },
   generateAiText: async (systemPrompt: string, userPrompt: string) => {
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+    if (!isUsableGeminiKey(apiKey)) return null;
     try {
       const ai = new GoogleGenAI({
         apiKey,
@@ -277,8 +279,7 @@ const runtimeAdapter: NexoraRuntimeAdapter = {
         config: { systemInstruction: systemPrompt },
       });
       return response.text || '';
-    } catch (err) {
-      console.warn('Gemini generateAiText upstream error:', err instanceof Error ? err.message : String(err));
+    } catch {
       return null;
     }
   },
@@ -408,6 +409,11 @@ async function startServer() {
       const infraOut = await handleInfraRoutes(nReq, runtimeAdapter);
       if (infraOut) {
         sendNexoraResponse(req, res, infraOut);
+        return;
+      }
+      const labOut = await handleFeatureLabRoutes(nReq, runtimeAdapter);
+      if (labOut) {
+        sendNexoraResponse(req, res, labOut);
         return;
       }
       res.status(404).json({ error: `API endpoint not found (${nReq.method} ${nReq.pathname}).` });

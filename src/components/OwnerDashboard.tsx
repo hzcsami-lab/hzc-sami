@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   Flame,
+  FlaskConical,
   Gem,
   Globe,
   KeyRound,
@@ -74,6 +75,7 @@ import type {
 import { ecosystemApi } from '../lib/ecosystemApi';
 import { Avatar, RankBadges } from './Avatar';
 import { StoreItemThumbnail } from './DecorationRenderer';
+import { FeatureLabView } from './FeatureLabView';
 import { TradingCardGraphic } from './TradingCardGraphic';
 import type {
   AuctionRecord,
@@ -97,6 +99,7 @@ type OwnerTab =
   | 'support'
   | 'security'
   | 'audit'
+  | 'feature_lab'
   | 'governance';
 
 interface OwnerDashboardProps {
@@ -317,6 +320,9 @@ export function OwnerDashboard({
   const [govMiniApps, setGovMiniApps] = useState<MiniAppRecord[]>([]);
   const [govAuctions, setGovAuctions] = useState<AuctionRecord[]>([]);
   const [govTournaments, setGovTournaments] = useState<TournamentRecord[]>([]);
+  const [ownerAnalytics, setOwnerAnalytics] = useState<Awaited<
+    ReturnType<typeof ecosystemApi.getOwnerAnalytics>
+  > | null>(null);
   const [restoreMode, setRestoreMode] = useState<'merge' | 'replace'>('merge');
 
   const loadGateStatus = useCallback(async () => {
@@ -391,15 +397,17 @@ export function OwnerDashboard({
         setStoreProducts(catRes.products);
         setOwnerCards(crdRes.cards);
 
-        const [cfgRes, hlthRes, maRes, aucRes, trnRes] = await Promise.all([
+        const [cfgRes, hlthRes, maRes, aucRes, trnRes, analyticsRes] = await Promise.all([
           ecosystemApi.getOwnerPlatformConfig().catch(() => null),
           ecosystemApi.getOwnerSystemHealth().catch(() => null),
           ecosystemApi.getMiniApps().catch(() => ({ apps: [] })),
           ecosystemApi.getAuctions().catch(() => ({ auctions: [] })),
           ecosystemApi.getTournaments().catch(() => ({ tournaments: [] })),
+          ecosystemApi.getOwnerAnalytics().catch(() => null),
         ]);
         if (cfgRes) setGovConfig(cfgRes.config);
         if (hlthRes) setGovHealth(hlthRes);
+        if (analyticsRes) setOwnerAnalytics(analyticsRes);
         setGovMiniApps(maRes.apps || []);
         setGovAuctions(aucRes.auctions || []);
         setGovTournaments(trnRes.tournaments || []);
@@ -1253,6 +1261,7 @@ export function OwnerDashboard({
             { id: 'support', label: 'Support Queue', icon: LifeBuoy },
             { id: 'security', label: 'Security & Reports', icon: ShieldAlert },
             { id: 'audit', label: 'Audit Logs', icon: Activity },
+            { id: 'feature_lab', label: 'Feature Lab (1,200+)', icon: FlaskConical },
             { id: 'governance', label: 'Governance & Ecosystem', icon: ShieldCheck },
           ].map((t) => {
             const Icon = t.icon;
@@ -3677,9 +3686,79 @@ export function OwnerDashboard({
           </div>
         )}
 
+        {/* Feature Lab Owner Tab */}
+        {activeTab === 'feature_lab' && (
+          <div className="rounded-2xl border border-white/[0.07] bg-[#16171B] overflow-hidden">
+            <FeatureLabView currentUser={currentUser} embeddedInOwner />
+          </div>
+        )}
+
         {/* Governance & Ecosystem Tab */}
         {activeTab === 'governance' && (
           <div className="space-y-6">
+            {/* Executive Ecosystem Analytics (100% Real DB Telemetry) */}
+            {ownerAnalytics && (
+              <div className="p-5 rounded-2xl bg-[#16171B] border border-white/[0.06] space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display font-bold text-base text-white">
+                      Executive Ecosystem Analytics (Live DB)
+                    </h2>
+                    <p className="text-xs text-zinc-400">
+                      Real-time platform activity, registrations, storage footprint, theme distribution, and Feature Lab progress.
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-mono-tabular text-cyan-300">
+                    Updated {new Date(ownerAnalytics.generatedAt).toLocaleTimeString()}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3.5 rounded-xl bg-[#111214] border border-white/[0.05]">
+                    <div className="text-zinc-400">Users (24h / 7d Active)</div>
+                    <div className="mt-1 font-display font-bold text-lg font-mono-tabular text-white">
+                      {ownerAnalytics.users.totalUsers}{' '}
+                      <span className="text-xs text-cyan-300">
+                        ({ownerAnalytics.users.activeUsers24h} / {ownerAnalytics.users.activeUsers7d})
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-emerald-300">
+                      +{ownerAnalytics.users.newUsers7d} new in 7d · {ownerAnalytics.users.onlineNow} online
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-[#111214] border border-white/[0.05]">
+                    <div className="text-zinc-400">Communities & Messages</div>
+                    <div className="mt-1 font-display font-bold text-lg font-mono-tabular text-white">
+                      {ownerAnalytics.communities.totalMessages.toLocaleString()} msgs
+                    </div>
+                    <div className="text-[11px] text-zinc-400">
+                      {ownerAnalytics.communities.publicServers} public · {ownerAnalytics.communities.privateServers} private servers
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-[#111214] border border-white/[0.05]">
+                    <div className="text-zinc-400">Cloud & DB Storage</div>
+                    <div className="mt-1 font-display font-bold text-lg font-mono-tabular text-white">
+                      {(ownerAnalytics.storage.estimatedDbBytes / 1024).toFixed(1)} KB DB
+                    </div>
+                    <div className="text-[11px] text-zinc-400">
+                      {ownerAnalytics.storage.cloudFileCount} Cloud files (
+                      {(ownerAnalytics.storage.totalCloudBytes / 1024).toFixed(1)} KB)
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-[#111214] border border-white/[0.05]">
+                    <div className="text-zinc-400">Themes & Feature Lab</div>
+                    <div className="mt-1 font-display font-bold text-lg font-mono-tabular text-white">
+                      {ownerAnalytics.featureLab.statusCounts.COMPLETED}/{ownerAnalytics.featureLab.totalFeatures}
+                    </div>
+                    <div className="text-[11px] text-violet-300">
+                      Dark: {ownerAnalytics.themes.dark} · Light: {ownerAnalytics.themes.light} · City visits:{' '}
+                      {ownerAnalytics.moderation.cityCheckInsCount}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Maintenance Mode & Feature Flags */}
             {govConfig && (
               <div className="p-5 rounded-2xl bg-[#16171B] border border-white/[0.06] space-y-5">

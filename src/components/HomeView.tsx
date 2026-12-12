@@ -901,6 +901,13 @@ export function HomeView({
               </button>
               <button
                 type="button"
+                onClick={() => onNavigateSpace('feature_lab')}
+                className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-[#6D5DF6]/30 flex items-center justify-center gap-1.5 text-[#A59BFF] font-semibold cursor-pointer"
+              >
+                <span>Feature Lab (1,200+)</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => onNavigateSpace('communities')}
                 className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#111214] hover:bg-[#1D1F26] border border-white/[0.05] flex items-center justify-center gap-1.5 text-blue-300 font-medium cursor-pointer"
               >

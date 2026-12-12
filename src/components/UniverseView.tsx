@@ -22,6 +22,7 @@ import {
   PLANET_ORBIT_STYLES,
   PLANET_THEMES,
 } from '../shared/cardCatalog';
+import { CityAvatarWorldPanel } from './CityAvatarWorldPanel';
 import type {
   ChannelRecord,
   PlanetOrbitStyle,
@@ -74,6 +75,7 @@ export function UniverseView({
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const [filterTab, setFilterTab] = useState<'all' | 'joined' | 'public'>('all');
+  const [worldMode, setWorldMode] = useState<'galaxy' | 'city' | 'avatar'>('galaxy');
   const [viewMode, setViewMode] = useState<'galaxy' | 'grid'>('galaxy');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPlanetId, setSelectedPlanetId] = useState<string | null>(null);
@@ -291,33 +293,63 @@ export function UniverseView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setViewMode((v) => (v === 'galaxy' ? 'grid' : 'galaxy'))}
-            className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#141724] px-3 py-2 text-xs font-medium text-zinc-200 hover:border-cyan-400/40"
-          >
-            {viewMode === 'galaxy' ? <Layers className="h-4 w-4 text-cyan-300" /> : <Compass className="h-4 w-4 text-violet-300" />}
-            <span>{viewMode === 'galaxy' ? 'Atlas Grid' : 'Galaxy Orbit'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setInviteModalOpen(true)}
-            className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#141724] px-3 py-2 text-xs font-medium text-zinc-200 hover:border-violet-400/40"
-          >
-            <KeyRound className="h-4 w-4 text-violet-300" />
-            <span>Private Invite</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#6D5DF6] to-[#22D3EE] px-3.5 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 hover:brightness-110"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Launch Planet</span>
-          </button>
+          <div className="flex items-center rounded-xl border border-white/10 bg-[#121521] p-1">
+            {(
+              [
+                { id: 'galaxy', label: 'Galaxy View' },
+                { id: 'city', label: 'NEXORA City' },
+                { id: 'avatar', label: 'Avatar World' },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setWorldMode(m.id)}
+                className={`min-h-[32px] rounded-lg px-2.5 text-xs font-medium transition cursor-pointer ${
+                  worldMode === m.id
+                    ? 'bg-gradient-to-r from-[#6D5DF6] to-[#22D3EE] text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          {worldMode === 'galaxy' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setViewMode((v) => (v === 'galaxy' ? 'grid' : 'galaxy'))}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#141724] px-3 py-2 text-xs font-medium text-zinc-200 hover:border-cyan-400/40"
+              >
+                {viewMode === 'galaxy' ? <Layers className="h-4 w-4 text-cyan-300" /> : <Compass className="h-4 w-4 text-violet-300" />}
+                <span>{viewMode === 'galaxy' ? 'Atlas Grid' : 'Galaxy Orbit'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInviteModalOpen(true)}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#141724] px-3 py-2 text-xs font-medium text-zinc-200 hover:border-violet-400/40"
+              >
+                <KeyRound className="h-4 w-4 text-violet-300" />
+                <span>Private Invite</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#6D5DF6] to-[#22D3EE] px-3.5 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 hover:brightness-110"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Launch Planet</span>
+              </button>
+            </>
+          )}
         </div>
       </header>
 
+      {worldMode !== 'galaxy' ? (
+        <CityAvatarWorldPanel mode={worldMode} currentUser={currentUser} />
+      ) : (
+        <>
       {/* Filter & Search Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] bg-[#090B12] px-4 py-2.5 sm:px-6">
         <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#121521] p-1">
@@ -1092,6 +1124,8 @@ export function UniverseView({
             </div>
           </form>
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -4,6 +4,7 @@ import type {
   ApkReleaseRecord,
   AuditLogRecord,
   AvatarDecorationId,
+  AvatarWorldState,
   BalanceDepositRequest,
   BkashPaymentOrder,
   BookmarkRecord,
@@ -90,6 +91,11 @@ import type {
   UserUiPreferences,
   PlatformConfigState,
   SystemErrorLogRecord,
+  FeatureLabOverride,
+  FeatureLabRequestRecord,
+  FeatureLabHistoryEntry,
+  CityDistrictCheckInRecord,
+  UserAutomationRuleRecord,
 } from '../types.ts';
 import { DEFAULT_STORE_PRODUCTS } from './storeCatalog.ts';
 import { DEFAULT_TOPUP_PACKAGES } from './topupCatalog.ts';
@@ -449,6 +455,14 @@ export interface DatabaseSchema {
   uiPrefsByUser: Record<string, UserUiPreferences>;
   platformConfig: PlatformConfigState;
   systemErrorLogs: SystemErrorLogRecord[];
+  // NEXORA Feature Lab, City/Avatar World & Automation Center
+  featureLabOverrides: Record<string, FeatureLabOverride>;
+  featureLabBookmarks: Record<string, string[]>;
+  featureLabRequests: FeatureLabRequestRecord[];
+  featureLabHistory: FeatureLabHistoryEntry[];
+  cityCheckIns: CityDistrictCheckInRecord[];
+  avatarWorldsByUser: Record<string, AvatarWorldState>;
+  automationRules: UserAutomationRuleRecord[];
 }
 
 export interface StoredTopupSupplierConfig {
@@ -717,6 +731,13 @@ export function createDefaultDb(): DatabaseSchema {
     uiPrefsByUser: {},
     platformConfig: createDefaultPlatformConfig(),
     systemErrorLogs: [],
+    featureLabOverrides: {},
+    featureLabBookmarks: {},
+    featureLabRequests: [],
+    featureLabHistory: [],
+    cityCheckIns: [],
+    avatarWorldsByUser: {},
+    automationRules: [],
   };
 }
 
@@ -1246,6 +1267,16 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
           }
         : createDefaultPlatformConfig(),
     systemErrorLogs: Array.isArray(raw.systemErrorLogs) ? raw.systemErrorLogs : [],
+    featureLabOverrides:
+      raw.featureLabOverrides && typeof raw.featureLabOverrides === 'object' ? raw.featureLabOverrides : {},
+    featureLabBookmarks:
+      raw.featureLabBookmarks && typeof raw.featureLabBookmarks === 'object' ? raw.featureLabBookmarks : {},
+    featureLabRequests: Array.isArray(raw.featureLabRequests) ? raw.featureLabRequests : [],
+    featureLabHistory: Array.isArray(raw.featureLabHistory) ? raw.featureLabHistory : [],
+    cityCheckIns: Array.isArray(raw.cityCheckIns) ? raw.cityCheckIns : [],
+    avatarWorldsByUser:
+      raw.avatarWorldsByUser && typeof raw.avatarWorldsByUser === 'object' ? raw.avatarWorldsByUser : {},
+    automationRules: Array.isArray(raw.automationRules) ? raw.automationRules : [],
   };
 
   // Ensure built-in Mini Apps exist without overwriting custom statuses/installs
@@ -1394,3 +1425,10 @@ export function migrateDatabase(raw: Partial<DatabaseSchema> | null | undefined)
 
   return db;
 }
+
+export function isUsableGeminiKey(raw?: string | null): boolean {
+  const k = (raw || '').trim();
+  if (!k || k === 'MY_GEMINI_API_KEY' || k.startsWith('__AIST')) return false;
+  return true;
+}
+

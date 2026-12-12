@@ -12,6 +12,7 @@ import {
   findEffectiveStoreProduct,
   getUserCloudQuotaBytes,
   isNitroActive,
+  isUsableGeminiKey,
   isVerifiedOwnerAccount,
   migrateDatabase,
   sanitizeHttpUrl,
@@ -783,7 +784,7 @@ export async function handleInfraRoutes(
   if (pathname === '/api/owner/system-health' && method === 'GET') {
     if (!isOwner) return jsonRes(403, { error: 'Verified Platform Owner required.' });
     const geminiKey = (adapter.getEnv('GEMINI_API_KEY') || '').trim();
-    const geminiConfigured = Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY');
+    const geminiConfigured = isUsableGeminiKey(geminiKey);
     const vapidConfigured = Boolean(
       (adapter.getEnv('VAPID_PUBLIC_KEY') || '').trim() &&
         (adapter.getEnv('VAPID_PRIVATE_KEY') || '').trim()

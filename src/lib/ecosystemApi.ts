@@ -3,13 +3,21 @@ import type {
   AiMeetingNoteRecord,
   ArcadeScoreRecord,
   AuctionRecord,
+  AvatarWorldState,
   CalendarEventRecord,
+  CityDistrictCheckInRecord,
   ClanRecord,
   CloudFileRecord,
   CollabWorkspaceRecord,
   CommunityEventRecord,
   CreatorProfileRecord,
   DeveloperApiKeyRecord,
+  FeatureLabDifficulty,
+  FeatureLabHistoryEntry,
+  FeatureLabItem,
+  FeatureLabRequestRecord,
+  FeatureLabStatus,
+  FeatureLabTier,
   GiftTransactionRecord,
   HoloRoomRecord,
   MiniAppRecord,
@@ -22,6 +30,7 @@ import type {
   TimelinePostRecord,
   TournamentRecord,
   UserAiBotRecord,
+  UserAutomationRuleRecord,
   UserUiPreferences,
   WatchPartyRecord,
 } from '../types';
@@ -521,5 +530,263 @@ export const ecosystemApi = {
     errorLogs: SystemErrorLogRecord[];
   }> {
     return apiRequest('/api/owner/system-health');
+  },
+
+  // NEXORA Feature Lab (1,200+ Catalog, Requests, Duplicate Check, History, Deliverables)
+  getFeatureLabCatalog(params: {
+    q?: string;
+    category?: string;
+    difficulty?: string;
+    tier?: string;
+    status?: string;
+    phase?: number;
+    bookmarkedOnly?: boolean;
+    page?: number;
+    limit?: number;
+  } = {}): Promise<{
+    items: Array<
+      FeatureLabItem & {
+        status: FeatureLabStatus;
+        reviewNote?: string;
+        updatedAt?: string;
+        updatedBy?: string;
+        bookmarked: boolean;
+      }
+    >;
+    totalCatalog: number;
+    totalMatched: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+    bookmarks: string[];
+    statusCounts: Record<FeatureLabStatus, number>;
+    categories: Array<{ number: number; name: string; phase: number; total: number; completed: number }>;
+  }> {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
+    if (params.category) qs.set('category', params.category);
+    if (params.difficulty) qs.set('difficulty', params.difficulty);
+    if (params.tier) qs.set('tier', params.tier);
+    if (params.status) qs.set('status', params.status);
+    if (params.phase) qs.set('phase', String(params.phase));
+    if (params.bookmarkedOnly) qs.set('bookmarkedOnly', 'true');
+    if (params.page) qs.set('page', String(params.page));
+    if (params.limit) qs.set('limit', String(params.limit));
+    return apiRequest(`/api/feature-lab/catalog?${qs.toString()}`);
+  },
+  toggleFeatureLabBookmark(featureId: string): Promise<{ featureId: string; bookmarked: boolean; bookmarks: string[] }> {
+    return apiRequest(`/api/feature-lab/${encodeURIComponent(featureId)}/bookmark`, { method: 'POST' });
+  },
+  checkFeatureLabDuplicate(title: string, description: string): Promise<{
+    matches: Array<{
+      id: string;
+      source: 'catalog' | 'request';
+      name: string;
+      category: string;
+      status: string;
+      similarityPct: number;
+    }>;
+    strongDuplicate: boolean;
+  }> {
+    return apiRequest('/api/feature-lab/check-duplicate', {
+      method: 'POST',
+      body: JSON.stringify({ title, description }),
+    });
+  },
+  getFeatureLabRequests(): Promise<{ requests: FeatureLabRequestRecord[] }> {
+    return apiRequest('/api/feature-lab/requests');
+  },
+  submitFeatureLabRequest(payload: {
+    title: string;
+    category: string;
+    description: string;
+    howItWorks?: string;
+    difficulty: FeatureLabDifficulty;
+    tier: FeatureLabTier;
+    confirmNotDuplicate?: boolean;
+  }): Promise<{
+    request: FeatureLabRequestRecord;
+    duplicateMatches: Array<{ id: string; name: string; similarityPct: number }>;
+  }> {
+    return apiRequest('/api/feature-lab/requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  upvoteFeatureLabRequest(id: string): Promise<{ request: FeatureLabRequestRecord }> {
+    return apiRequest(`/api/feature-lab/requests/${encodeURIComponent(id)}/upvote`, { method: 'POST' });
+  },
+  getFeatureLabHistory(): Promise<{ history: FeatureLabHistoryEntry[] }> {
+    return apiRequest('/api/feature-lab/history');
+  },
+  getFeatureLabDeliverables(): Promise<{
+    totalFeatures: number;
+    totalCategories: number;
+    categories: Array<{ number: number; name: string; phase: number }>;
+    roadmapPhases: Array<{
+      phase: number;
+      title: string;
+      focus: string;
+      keyModules: string[];
+      totalFeatures: number;
+      completedFeatures: number;
+      avgProgressPct: number;
+    }>;
+    integrations: Array<{
+      name: string;
+      category: string;
+      pricing: string;
+      envVars: string[];
+      purpose: string;
+      whenMissing: string;
+      runtimeStatus: string;
+    }>;
+    dependencyMap: Array<{ module: string; dependsOn: string[]; unlocks: string[] }>;
+    securityChecklist: string[];
+    dbMigrationPlan: string[];
+    testingReport: string[];
+    deploymentGuide: string[];
+  }> {
+    return apiRequest('/api/feature-lab/deliverables');
+  },
+  updateOwnerFeatureLabStatus(
+    featureId: string,
+    payload: { status: FeatureLabStatus; progressPct?: number; reviewNote?: string }
+  ): Promise<{ feature: FeatureLabItem & { status: FeatureLabStatus; reviewNote?: string } }> {
+    return apiRequest(`/api/owner/feature-lab/${encodeURIComponent(featureId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+  reviewOwnerFeatureLabRequest(
+    requestId: string,
+    payload: { status: FeatureLabStatus; reviewNote?: string }
+  ): Promise<{ request: FeatureLabRequestRecord }> {
+    return apiRequest(`/api/owner/feature-lab/requests/${encodeURIComponent(requestId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // NEXORA City & Avatar World
+  getCityOverview(): Promise<{
+    districts: Array<{
+      id: string;
+      name: string;
+      tagline: string;
+      accent: string;
+      secondary: string;
+      glyph: string;
+      activeExplorers: number;
+    }>;
+    recentVisitors: Array<
+      CityDistrictCheckInRecord & {
+        avatarUrl: string;
+        avatarStyle: AvatarWorldState['avatarStyle'];
+        outfitColor: string;
+        auraEffect: string;
+      }
+    >;
+    myAvatar: AvatarWorldState;
+  }> {
+    return apiRequest('/api/city/overview');
+  },
+  checkInCityDistrict(districtId: string, moodNote?: string): Promise<{
+    checkIn: CityDistrictCheckInRecord;
+    myAvatar: AvatarWorldState;
+    xpGranted: number;
+  }> {
+    return apiRequest('/api/city/checkin', {
+      method: 'POST',
+      body: JSON.stringify({ districtId, moodNote }),
+    });
+  },
+  updateAvatarWorld(payload: Partial<AvatarWorldState>): Promise<{ myAvatar: AvatarWorldState }> {
+    return apiRequest('/api/avatar-world', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // Personal Automation Center
+  getAutomations(): Promise<{ rules: UserAutomationRuleRecord[] }> {
+    return apiRequest('/api/automations');
+  },
+  createAutomation(payload: {
+    name: string;
+    trigger: UserAutomationRuleRecord['trigger'];
+    action: UserAutomationRuleRecord['action'];
+    pattern?: string;
+    actionPayload?: string;
+  }): Promise<{ rule: UserAutomationRuleRecord }> {
+    return apiRequest('/api/automations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  updateAutomation(
+    id: string,
+    payload: { enabled?: boolean; name?: string; pattern?: string; actionPayload?: string }
+  ): Promise<{ rule: UserAutomationRuleRecord }> {
+    return apiRequest(`/api/automations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+  deleteAutomation(id: string): Promise<{ deleted: boolean }> {
+    return apiRequest(`/api/automations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Owner Super Control Analytics
+  getOwnerAnalytics(): Promise<{
+    generatedAt: string;
+    users: {
+      totalUsers: number;
+      onlineNow: number;
+      activeUsers24h: number;
+      activeUsers7d: number;
+      newUsers24h: number;
+      newUsers7d: number;
+      nitroActiveCount: number;
+    };
+    communities: {
+      totalServers: number;
+      publicServers: number;
+      privateServers: number;
+      totalChannels: number;
+      totalMessages: number;
+      holoRooms: number;
+      clans: number;
+    };
+    storage: {
+      cloudFileCount: number;
+      totalCloudBytes: number;
+      estimatedDbBytes: number;
+    };
+    themes: {
+      dark: number;
+      light: number;
+    };
+    economy: {
+      walletVolumeBdt: number;
+      topupOrdersCount: number;
+      bkashOrdersCount: number;
+      auctionsCount: number;
+    };
+    moderation: {
+      pendingReports: number;
+      pendingSupport: number;
+      cityCheckInsCount: number;
+      automationRulesCount: number;
+    };
+    featureLab: {
+      totalFeatures: number;
+      customRequests: number;
+      statusCounts: Record<FeatureLabStatus, number>;
+    };
+  }> {
+    return apiRequest('/api/owner/analytics');
   },
 };

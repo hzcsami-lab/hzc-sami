@@ -11,6 +11,7 @@ import {
   Compass,
   Crown,
   Flag,
+  FlaskConical,
   Gamepad2,
   Gem,
   GraduationCap,
@@ -65,6 +66,7 @@ import { DiscoverServersView } from './components/DiscoverServersView';
 import { DownloadAppView } from './components/DownloadAppView';
 import { EduAiView } from './components/EduAiView';
 import { EmergencyAlertBanner } from './components/EmergencyAlertBanner';
+import { FeatureLabView } from './components/FeatureLabView';
 import { FriendsGroupsView } from './components/FriendsGroupsView';
 import { FriendsView } from './components/FriendsView';
 import { GamingEcosystemView } from './components/GamingEcosystemView';
@@ -438,6 +440,7 @@ export default function App() {
         'hub',
         'events',
         'mini_apps',
+        'feature_lab',
         'cloud',
         'store',
         'topup',
@@ -1966,6 +1969,7 @@ export default function App() {
             { id: 'cloud', label: 'NEXORA Cloud Drive', icon: HardDrive, color: 'text-emerald-300' },
             { id: 'events', label: 'Events & XP Hub', icon: Trophy, color: 'text-amber-300' },
             { id: 'mini_apps', label: 'Mini Apps & OS', icon: AppWindow, color: 'text-cyan-300' },
+            { id: 'feature_lab', label: 'Feature Lab (1,200+)', icon: FlaskConical, color: 'text-[#22D3EE]' },
             { id: 'notifications', label: 'Notifications', icon: Bell, color: 'text-rose-300' },
             { id: 'settings', label: 'Settings & Passport', icon: Settings, color: 'text-zinc-300' },
             { id: 'owner', label: 'Owner Governance', icon: Shield, color: 'text-[#8E82FF]' },
@@ -3009,6 +3013,11 @@ export default function App() {
           onUiPrefsUpdated={(next) => setUiPrefs(next)}
           onOpenMobileNav={() => setMobileNavOpen(true)}
         />
+      ) : activeSpace === 'feature_lab' ? (
+        <FeatureLabView
+          currentUser={currentUser}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
       ) : activeSpace === 'notifications' ? (
         <NotificationsView
           notifications={notificationAlerts}
@@ -3392,6 +3401,7 @@ export default function App() {
               { id: 'cloud', label: 'NEXORA Cloud', icon: HardDrive, color: 'text-emerald-300' },
               { id: 'events', label: 'Events & XP Hub', icon: Trophy, color: 'text-amber-300' },
               { id: 'mini_apps', label: 'Mini Apps & OS', icon: AppWindow, color: 'text-cyan-300' },
+              { id: 'feature_lab', label: 'Feature Lab (1,200+)', icon: FlaskConical, color: 'text-[#22D3EE]' },
               { id: 'notifications', label: `Notifications (${unreadAlertsCount})`, icon: Bell, color: 'text-rose-300' },
               { id: 'settings', label: 'Settings & Passport', icon: Settings, color: 'text-zinc-300' },
               { id: 'owner', label: 'Owner Governance', icon: Shield, color: 'text-[#8E82FF]' },
